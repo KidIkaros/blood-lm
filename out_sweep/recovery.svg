@@ -1,0 +1,139 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="plot" viewBox="-16 -14 760.0 692.0" role="img">
+<title>What extra refinement passes buy</title>
+<style>
+.plot{--paper:#fff;--ink:#191919;--quiet:#666;--grid:#e6e6e6;--one:#257de0;--two:#f47230;--three:#00b894;font-family:system-ui,sans-serif}
+@media (prefers-color-scheme:dark){.plot{--paper:#191919;--ink:#efefef;--quiet:#9c9c9c;--grid:#333;--one:#338ced;--two:#e76624;--three:#00a888}}
+.plot text{font-size:11px;fill:var(--quiet)}
+.plot .title{font-size:14px;font-weight:600;fill:var(--ink)}
+.plot .value{font-weight:600;fill:var(--ink)}
+.plot .mono{font-family:ui-monospace,monospace}
+.plot .small{font-size:8.5px}
+.plot .grid{stroke:var(--grid)}
+.plot .line{fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+</style>
+<rect x="-16" y="-14" width="100%" height="100%" fill="var(--paper)"/>
+<text x="0.0" y="14.0" class="title" text-anchor="start">What extra refinement passes buy</text>
+<text x="0.0" y="32.0" class="" text-anchor="start">One corrupted line, five seeds, mean per pass. Solid: the R=3 internal loop; dashed: R=1. Blue: 30% corrupted; orange: 50%.</text>
+<line x1="0.0" y1="52.0" x2="16.0" y2="52.0" class="line" stroke="var(--one)"/>
+<text x="22.0" y="56.0" class="" text-anchor="start">R=3, 30% → 0.16</text>
+<line x1="150.0" y1="52.0" x2="166.0" y2="52.0" class="line" stroke="var(--one)" stroke-dasharray="7 5"/>
+<text x="172.0" y="56.0" class="" text-anchor="start">R=1, 30% → 0.16</text>
+<line x1="300.0" y1="52.0" x2="316.0" y2="52.0" class="line" stroke="var(--two)"/>
+<text x="322.0" y="56.0" class="" text-anchor="start">R=3, 50% → 0.15</text>
+<line x1="450.0" y1="52.0" x2="466.0" y2="52.0" class="line" stroke="var(--two)" stroke-dasharray="7 5"/>
+<text x="472.0" y="56.0" class="" text-anchor="start">R=1, 50% → 0.15</text>
+<text x="40.0" y="90.0" class="" text-anchor="start">Corrupted characters recovered</text>
+<line x1="40.0" y1="306.0" x2="716.0" y2="306.0" class="grid"/>
+<text x="33.0" y="310.0" class="" text-anchor="end">0.00</text>
+<line x1="40.0" y1="254.5" x2="716.0" y2="254.5" class="grid"/>
+<text x="33.0" y="258.5" class="" text-anchor="end">0.25</text>
+<line x1="40.0" y1="203.0" x2="716.0" y2="203.0" class="grid"/>
+<text x="33.0" y="207.0" class="" text-anchor="end">0.50</text>
+<line x1="40.0" y1="151.5" x2="716.0" y2="151.5" class="grid"/>
+<text x="33.0" y="155.5" class="" text-anchor="end">0.75</text>
+<line x1="40.0" y1="100.0" x2="716.0" y2="100.0" class="grid"/>
+<text x="33.0" y="104.0" class="" text-anchor="end">1.00</text>
+<text x="NaN" y="323.0" class="" text-anchor="middle">0</text>
+<text x="124.5" y="323.0" class="" text-anchor="middle">1</text>
+<text x="209.0" y="323.0" class="" text-anchor="middle">2</text>
+<text x="293.5" y="323.0" class="" text-anchor="middle">3</text>
+<text x="378.0" y="323.0" class="" text-anchor="middle">4</text>
+<text x="462.5" y="323.0" class="" text-anchor="middle">5</text>
+<text x="547.0" y="323.0" class="" text-anchor="middle">6</text>
+<text x="631.5" y="323.0" class="" text-anchor="middle">7</text>
+<text x="716.0" y="323.0" class="" text-anchor="middle">8</text>
+<text x="378.0" y="340.0" class="" text-anchor="middle">Refinement pass</text>
+<path d="M124.5 273.0L209.0 273.0L293.5 273.0L378.0 273.0L462.5 273.0L547.0 273.0L631.5 273.0L716.0 273.0" class="line" stroke="var(--one)"/>
+<path d="M124.5 273.3L209.0 273.3L293.5 273.3L378.0 273.3L462.5 273.3L547.0 273.3L631.5 273.3L716.0 273.3" class="line" stroke="var(--one)" stroke-dasharray="7 5"/>
+<path d="M124.5 276.0L209.0 276.0L293.5 276.0L378.0 276.0L462.5 276.0L547.0 276.0L631.5 276.0L716.0 276.0" class="line" stroke="var(--two)"/>
+<path d="M124.5 275.8L209.0 275.8L293.5 275.8L378.0 275.8L462.5 275.8L547.0 275.8L631.5 275.8L716.0 275.8" class="line" stroke="var(--two)" stroke-dasharray="7 5"/>
+<circle cx="124.5" cy="273.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="209.0" cy="273.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="293.5" cy="273.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="378.0" cy="273.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="462.5" cy="273.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="547.0" cy="273.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="631.5" cy="273.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="716.0" cy="273.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="124.5" cy="273.3" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="209.0" cy="273.3" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="293.5" cy="273.3" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="378.0" cy="273.3" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="462.5" cy="273.3" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="547.0" cy="273.3" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="631.5" cy="273.3" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="716.0" cy="273.3" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="124.5" cy="276.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="209.0" cy="276.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="293.5" cy="276.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="378.0" cy="276.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="462.5" cy="276.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="547.0" cy="276.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="631.5" cy="276.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="716.0" cy="276.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="124.5" cy="275.8" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="209.0" cy="275.8" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="293.5" cy="275.8" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="378.0" cy="275.8" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="462.5" cy="275.8" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="547.0" cy="275.8" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="631.5" cy="275.8" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="716.0" cy="275.8" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<text x="40.0" y="394.0" class="" text-anchor="start">Positions frozen (the model confirmed its own pick)</text>
+<line x1="40.0" y1="610.0" x2="716.0" y2="610.0" class="grid"/>
+<text x="33.0" y="614.0" class="" text-anchor="end">0.00</text>
+<line x1="40.0" y1="558.5" x2="716.0" y2="558.5" class="grid"/>
+<text x="33.0" y="562.5" class="" text-anchor="end">0.25</text>
+<line x1="40.0" y1="507.0" x2="716.0" y2="507.0" class="grid"/>
+<text x="33.0" y="511.0" class="" text-anchor="end">0.50</text>
+<line x1="40.0" y1="455.5" x2="716.0" y2="455.5" class="grid"/>
+<text x="33.0" y="459.5" class="" text-anchor="end">0.75</text>
+<line x1="40.0" y1="404.0" x2="716.0" y2="404.0" class="grid"/>
+<text x="33.0" y="408.0" class="" text-anchor="end">1.00</text>
+<text x="NaN" y="627.0" class="" text-anchor="middle">0</text>
+<text x="124.5" y="627.0" class="" text-anchor="middle">1</text>
+<text x="209.0" y="627.0" class="" text-anchor="middle">2</text>
+<text x="293.5" y="627.0" class="" text-anchor="middle">3</text>
+<text x="378.0" y="627.0" class="" text-anchor="middle">4</text>
+<text x="462.5" y="627.0" class="" text-anchor="middle">5</text>
+<text x="547.0" y="627.0" class="" text-anchor="middle">6</text>
+<text x="631.5" y="627.0" class="" text-anchor="middle">7</text>
+<text x="716.0" y="627.0" class="" text-anchor="middle">8</text>
+<text x="378.0" y="644.0" class="" text-anchor="middle">Refinement pass</text>
+<path d="M124.5 436.8L209.0 404.0L293.5 404.0L378.0 404.0L462.5 404.0L547.0 404.0L631.5 404.0L716.0 404.0" class="line" stroke="var(--one)"/>
+<path d="M124.5 436.8L209.0 404.0L293.5 404.0L378.0 404.0L462.5 404.0L547.0 404.0L631.5 404.0L716.0 404.0" class="line" stroke="var(--one)" stroke-dasharray="7 5"/>
+<path d="M124.5 459.4L209.0 404.0L293.5 404.0L378.0 404.0L462.5 404.0L547.0 404.0L631.5 404.0L716.0 404.0" class="line" stroke="var(--two)"/>
+<path d="M124.5 458.1L209.0 404.0L293.5 404.0L378.0 404.0L462.5 404.0L547.0 404.0L631.5 404.0L716.0 404.0" class="line" stroke="var(--two)" stroke-dasharray="7 5"/>
+<circle cx="124.5" cy="436.8" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="209.0" cy="404.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="293.5" cy="404.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="378.0" cy="404.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="462.5" cy="404.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="547.0" cy="404.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="631.5" cy="404.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="716.0" cy="404.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="124.5" cy="436.8" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="209.0" cy="404.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="293.5" cy="404.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="378.0" cy="404.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="462.5" cy="404.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="547.0" cy="404.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="631.5" cy="404.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="716.0" cy="404.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="124.5" cy="459.4" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="209.0" cy="404.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="293.5" cy="404.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="378.0" cy="404.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="462.5" cy="404.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="547.0" cy="404.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="631.5" cy="404.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="716.0" cy="404.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="124.5" cy="458.1" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="209.0" cy="404.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="293.5" cy="404.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="378.0" cy="404.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="462.5" cy="404.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="547.0" cy="404.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="631.5" cy="404.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="716.0" cy="404.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+</svg>

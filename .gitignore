@@ -1,0 +1,15 @@
+# trained checkpoints and compiled binaries
+*.bin
+clotgpt
+
+# corpora (fetch; tiny-shakespeare)
+data/
+spinorlm/data/
+
+# reference clones — pinned upstream, NOT required to build (see README)
+vendor/
+
+# toolchain scratch
+out_smoke/
+out_diff_smoke/
+*.log

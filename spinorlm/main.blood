@@ -1,0 +1,53 @@
+/// `spinorlm train` fits a character-level GPT to a text file; `clotgpt sample` writes more like it;
+/// `clotgpt plot` draws how the training went.
+/// The commands themselves are in `training/train.blood` and `eval/commands.blood`.
+namespace spinorlm
+
+@derive(cli.Command)
+@cli.Command(name: "spinorlm", about: "nanoGPT from scratch in Blood")
+pub enum App {
+    @cli.Command(help: "Train a model on a text file")
+    Train { options: TrainOptions },
+    @cli.Command(help: "Write text with a trained model")
+    Sample { options: SampleOptions },
+    @cli.Command(help: "Draw a run's loss, attention and surprise as SVG files")
+    Plot { options: PlotOptions },
+    @cli.Command(help: "Set a run beside nanoGPT's: loss over time, and the log perplexity of every word")
+    Compare { options: CompareOptions },
+    @cli.Command(help: "Corrupt a line and refine it back with a diffusion denoiser")
+    Refine { options: RefineOptions },
+    @cli.Command(help: "Sweep refinement passes on a trained denoiser; per-pass recovery as CSV")
+    Sweep { options: SweepOptions },
+    @cli.Command(help: "Draw the pass sweep: recovery and freezing curves as SVG")
+    SweepPlot { options: SweepPlotOptions },
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    try {
+        match cli.parse<App>(std.os.args())? {
+            .Train { options } => provide { std.tasks.PoolTasks } { train(options)? },
+            .Sample { options } => sample(options)?,
+            .Plot { options } => plot(options)?,
+            .Compare { options } => provide { std.tasks.PoolTasks } { compare(options)? },
+            .Refine { options } => refine(options)?,
+            .Sweep { options } => sweep(options)?,
+            .SweepPlot { options } => sweep_plot(options)?,
+        }
+        0
+    } catch {
+        std.sys.IoError { path, kind } => complain("$path: $kind"),
+        spinorlm.checkpoint.Bad { why } => complain("that is not a usable model: $why"),
+        spinorlm.plot.Unusable { why } => complain(why),
+        std.Malformed { .. } => complain("a log is not text"),
+        u => cli.report(u),
+    }
+}
+
+priv fn complain(what: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("spinorlm: $what")
+    1
+}
+
+priv fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("$line\n")?
+}

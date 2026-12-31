@@ -1,0 +1,5 @@
+Package {
+    name: "spinorlm"
+    version: "0.1.0"
+    entry: "spinorlm.main"
+}

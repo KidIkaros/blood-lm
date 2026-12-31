@@ -1,0 +1,297 @@
+/// The commands that use a trained model: `clotgpt sample`, `clotgpt plot` and `clotgpt compare`.
+namespace spinorlm
+
+@derive(cli.Command)
+pub struct SampleOptions {
+    @cli.Command(help: "The trained model", default: "out/model.bin")
+    model: str
+    @cli.Command(help: "The text to continue", default: "\n")
+    start: str
+    @cli.Command(help: "How many characters to write", default: "500")
+    length: u64
+    @cli.Command(help: "Below 1 is more predictable, above 1 more surprising", default: "0.8")
+    temperature: f32
+    @cli.Command(default: "1337")
+    seed: u64
+}
+
+@derive(cli.Command)
+pub struct PlotOptions {
+    @cli.Command(help: "A finished run, which also gets the plots", default: "out")
+    out_dir: str
+    @cli.Command(help: "The line whose attention and surprise to draw", default: "To be, or not to be, that is the question")
+    line: str
+}
+
+@derive(cli.Command)
+pub struct CompareOptions {
+    @cli.Command(help: "A run trained with --keep-all")
+    blood: str
+    @cli.Command(help: "The same run by eval/nanogpt.py")
+    nanogpt: str
+    @cli.Command(help: "The text both were trained on", default: "data/shakespeare_char/input.txt")
+    data: str
+    @cli.Command(help: "Where to write the plots and words.csv", default: "docs")
+    out_dir: str
+}
+
+fn sample(o: SampleOptions) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, spinorlm.checkpoint.Bad } {
+    if o.start.is_empty() || !(o.temperature > 0.0) {
+        std.sys.Stdio.eprintln("spinorlm: --start needs some text, and --temperature must be above 0")
+        return
+    }
+    let model = spinorlm.checkpoint.decode(std.sys.Fs.read(o.model)?)?
+    let sampler = spinorlm.sampler.Sampler.new(move model, o.start, o.seed)
+    std.sys.Stdio.write_out(o.start)?
+    for _ in 0..o.length { std.sys.Stdio.write_out([sampler.next(o.temperature)])? }
+    std.sys.Stdio.write_out("\n")?
+}
+
+fn compare(o: CompareOptions) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks }
+    fails { std.sys.IoError, std.Malformed, spinorlm.checkpoint.Bad, spinorlm.plot.Unusable } {
+    let blood = read_run(o.blood)?
+    let nanogpt = read_run(o.nanogpt)?
+    let steps = blood.milestones()
+    let corpus = spinorlm.data.Corpus.new(std.sys.Fs.read(o.data)?)
+    let text: Vec<u8> = [corpus.vocab[id.to_u64()] for id in corpus.train]
+    let table = spinorlm.words.Table.new(text)
+    for step in steps {
+        for (name, dir) in [("Blood", o.blood.clone()), ("nanoGPT", o.nanogpt.clone())] {
+            let model = spinorlm.checkpoint.decode(std.sys.Fs.read(std.path.join(dir, "model-$step.bin"))?)?
+            if model.vocab != corpus.vocab { fail spinorlm.checkpoint.Bad { why: "it was trained on another text" } }
+            let losses = spinorlm.words.score(model, corpus.train)
+            table.add(losses)
+            let val = spinorlm.words.score(model, corpus.val)
+            say("$name at step $step: ${mean(losses)} nats per character over all the training text, ${mean(val)} over all the validation text")?
+        }
+    }
+    std.sys.Fs.make_dir_all(o.out_dir)?
+    save(o.out_dir, "compare-loss.svg", spinorlm.plot.compare_loss(blood, nanogpt))?
+    save(o.out_dir, "compare-words.svg", spinorlm.plot.compare_words(table, steps))?
+    save(o.out_dir, "compare-every-word.svg", spinorlm.plot.compare_every_word(table, steps))?
+    save(o.out_dir, "words.csv", spinorlm.plot.word_csv(table, steps))?
+    save(o.out_dir, "words.md", spinorlm.plot.word_table(table, steps))?
+}
+
+priv fn read_run(dir: str) -> spinorlm.plot.Run needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, spinorlm.plot.Unusable } {
+    spinorlm.plot.Run.new(std.sys.Fs.read_text(std.path.join(dir, "loss.csv"))?, std.sys.Fs.read_text(std.path.join(dir, "eval.csv"))?)?
+}
+
+/// The mean loss of every token but the first, which has none.
+priv fn mean(losses: [f32]) -> str {
+    let total: f64 = 0.0
+    for x in losses { total += x.to_f64() }
+    std.text.fmt_f64_fixed(total / (losses.len() - 1).to_f64(), 4)
+}
+
+fn plot(o: PlotOptions) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, spinorlm.checkpoint.Bad, spinorlm.plot.Unusable } {
+    let batches = std.sys.Fs.read_text(std.path.join(o.out_dir, "loss.csv"))?
+    let evals = std.sys.Fs.read_text(std.path.join(o.out_dir, "eval.csv"))?
+    let model = spinorlm.checkpoint.decode(std.sys.Fs.read(std.path.join(o.out_dir, "model.bin"))?)?
+    let reading = spinorlm.plot.read(model, o.line)?
+    save(o.out_dir, "loss.svg", spinorlm.plot.loss(batches, evals)?)?
+    save(o.out_dir, "attention.svg", spinorlm.plot.attention(reading))?
+    save(o.out_dir, "surprise.svg", spinorlm.plot.surprise(reading))?
+}
+
+priv fn save(dir: str, name: str, content: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let path = std.path.join(dir, name)
+    std.sys.write_text(path, content)?
+    say("wrote $path")?
+}
+
+@derive(cli.Command)
+pub struct RefineOptions {
+    @cli.Command(help: "The trained denoiser", default: "out/model.bin")
+    model: str
+    @cli.Command(help: "A line to corrupt and recover", default: "To be, or not to be, that is the question")
+    start: str
+    @cli.Command(help: "Fraction of characters corrupted", default: "0.5")
+    corrupt: f32
+    @cli.Command(help: "Refinement passes", default: "8")
+    passes: u64
+    @cli.Command(help: "Random re-corruption between passes; escapes fixed points", default: "0.0")
+    renoise: f32
+    @cli.Command(default: "1337")
+    seed: u64
+}
+
+/// Diffusion sampling: corrupts a line, then re-applies the denoiser `passes` times, showing the
+/// text after each pass. The passes are the loop doing the sigma ladder's job.
+fn refine(o: RefineOptions) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, spinorlm.checkpoint.Bad } {
+    let model = spinorlm.checkpoint.decode(std.sys.Fs.read(o.model)?)?
+    let g = spinorlm.model.build(model.config, model.params, 1, 0.0)
+    let t = spinorlm.graph.Tape.new(g, model.config.block_size, o.seed)
+    let rng = std.rand.seeded(o.seed + 1)
+    let n = model.config.block_size
+    let v = model.config.vocab_size
+    let clean = spinorlm.data.encode(model.vocab, o.start)
+    let tokens: Vec<u64> = []
+    for i in 0..n {
+        let c = clean[i % clean.len()].to_u64()
+        tokens.push(if rng.unit_f32() < o.corrupt { rng.below(v) } else { c })
+    }
+    let logits_node = g.nodes[g.nodes.len() - 1].args[0]
+    let locked: Vec<bool> = [false for _ in 0..n]
+    say("corrupted:")?
+    std.sys.Stdio.write_out([model.vocab[tokens[i]] for i in 0..n])?
+    std.sys.Stdio.write_out("\n")?
+    for k in 0..o.passes {
+        for i in 0..n {
+            if !locked[i] { t.tokens[i] = tokens[i] }
+        }
+        spinorlm.graph.forward(g, model.params, mut t, false)
+        let vals = t.vals[logits_node].view_of()
+        for i in 0..n {
+            if !locked[i] {
+                let row = vals[i * v..(i + 1) * v]
+                let bv = row[0]
+                let pick = 0
+                for j in 1..v {
+                    if row[j] > bv {
+                        bv = row[j]
+                        pick = j
+                    }
+                }
+                // The model confirming the current token freezes it for later passes.
+                locked[i] = pick == tokens[i]
+                tokens[i] = pick
+            }
+        }
+        if o.renoise > 0.0 {
+            for i in 0..n {
+                if !locked[i] && rng.unit_f32() < o.renoise { tokens[i] = rng.below(v) }
+            }
+        }
+        say("pass ${k + 1}:")?
+        std.sys.Stdio.write_out([model.vocab[tokens[i]] for i in 0..n])?
+        std.sys.Stdio.write_out("\n")?
+    }
+}
+
+@derive(cli.Command)
+pub struct SweepOptions {
+    @cli.Command(help: "The trained denoiser", default: "out/model.bin")
+    model: str
+    @cli.Command(help: "A line to corrupt and recover", default: "To be, or not to be, that is the question")
+    start: str
+    @cli.Command(help: "Fraction of characters corrupted", default: "0.3")
+    corrupt: f32
+    @cli.Command(help: "Refinement passes per seed", default: "8")
+    passes: u64
+    @cli.Command(help: "Random re-corruption between passes; escapes fixed points", default: "0.0")
+    renoise: f32
+    @cli.Command(help: "How many independent corruption draws to average over", default: "5")
+    seeds: u64
+    @cli.Command(default: "1337")
+    seed: u64
+}
+
+/// The pass-count sweep: retrains nothing. Each seed corrupts the line afresh at the fixed rate,
+/// refines it, and every pass row reports the text's state after that pass: how many characters
+/// are home (`acc_all`, and `acc_corr` over corrupted positions only) and how many positions
+/// froze (`locked_frac`). `ce_corr` is the model's cross-entropy on the clean tokens given the
+/// state entering the pass. Where `locked_frac` plateaus is the fixed point; whether `acc_corr`
+/// still climbs after pass 1 is the question the sweep asks.
+fn sweep(o: SweepOptions) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, spinorlm.checkpoint.Bad } {
+    let model = spinorlm.checkpoint.decode(std.sys.Fs.read(o.model)?)?
+    let g = spinorlm.model.build(model.config, model.params, 1, 0.0)
+    let t = spinorlm.graph.Tape.new(g, model.config.block_size, o.seed)
+    let n = model.config.block_size
+    let v = model.config.vocab_size
+    let clean = spinorlm.data.encode(model.vocab, o.start)
+    let logits_node = g.nodes[g.nodes.len() - 1].args[0]
+    let scratch = Vec.filled<f32>(v, 0.0)
+    let cstr = std.text.fmt_f32_fixed(o.corrupt, 2)
+    say("seed,corrupt,pass,acc_all,acc_corr,ce_corr,locked_frac")?
+    for s in 0..o.seeds {
+        let sd = o.seed + s
+        let rng = std.rand.seeded(sd + 1)
+        let tokens: Vec<u64> = []
+        let marked: Vec<bool> = []
+        for i in 0..n {
+            let c = clean[i % clean.len()].to_u64()
+            let bad = rng.unit_f32() < o.corrupt
+            marked.push(bad)
+            tokens.push(if bad { rng.below(v) } else { c })
+        }
+        let locked: Vec<bool> = [false for _ in 0..n]
+        for k in 0..o.passes {
+            for i in 0..n {
+                if !locked[i] { t.tokens[i] = tokens[i] }
+            }
+            spinorlm.graph.forward(g, model.params, mut t, false)
+            let vals = t.vals[logits_node].view_of()
+            let ncorr: u64 = 0
+            let c_sum: f64 = 0.0
+            // The model's cross-entropy on the clean tokens, given the state entering this pass.
+            for i in 0..n {
+                if marked[i] {
+                    let c = clean[i % clean.len()].to_u64()
+                    let row = vals[i * v..(i + 1) * v]
+                    let lse = spinorlm.kernels.softmax(row, mut scratch)
+                    ncorr += 1
+                    c_sum += (lse - row[c]).to_f64()
+                }
+            }
+            // Refine: the model's argmax rewrites the text, and a position it confirms freezes.
+            for i in 0..n {
+                if !locked[i] {
+                    let row = vals[i * v..(i + 1) * v]
+                    let bv = row[0]
+                    let pick = 0
+                    for j in 1..v {
+                        if row[j] > bv {
+                            bv = row[j]
+                            pick = j
+                        }
+                    }
+                    locked[i] = pick == tokens[i]
+                    tokens[i] = pick
+                }
+            }
+            if o.renoise > 0.0 {
+                for i in 0..n {
+                    if !locked[i] && rng.unit_f32() < o.renoise { tokens[i] = rng.below(v) }
+                }
+            }
+            // The state after this pass: how much of it is home, and how much froze.
+            let nfix: u64 = 0
+            let nfixc: u64 = 0
+            let nlock: u64 = 0
+            for i in 0..n {
+                let c = clean[i % clean.len()].to_u64()
+                if tokens[i] == c { nfix += 1 }
+                if marked[i] && tokens[i] == c { nfixc += 1 }
+                if locked[i] { nlock += 1 }
+            }
+            let acc = std.text.fmt_f64_fixed(nfix.to_f64() / n.to_f64(), 4)
+            let corrc = std.text.fmt_f64_fixed(if ncorr > 0 { nfixc.to_f64() / ncorr.to_f64() } else { 0.0 }, 4)
+            let ce = std.text.fmt_f64_fixed(if ncorr > 0 { c_sum / ncorr.to_f64() } else { 0.0 }, 4)
+            let lock = std.text.fmt_f64_fixed(nlock.to_f64() / n.to_f64(), 4)
+            say("$sd,$cstr,${k + 1},$acc,$corrc,$ce,$lock")?
+        }
+    }
+}
+
+@derive(cli.Command)
+pub struct SweepPlotOptions {
+    @cli.Command(help: "Directory holding the sweep CSVs", default: "out_sweep")
+    dir: str
+}
+
+/// The pass sweep as a figure: recovery and freezing curves for both loop depths at both
+/// corruption rates, averaged over seeds, drawn from the CSVs `spinorlm sweep` wrote.
+fn sweep_plot(o: SweepPlotOptions) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, spinorlm.plot.Unusable } {
+    let r3c3 = std.sys.Fs.read_text(std.path.join(o.dir, "r3_c03.csv"))?
+    let r1c3 = std.sys.Fs.read_text(std.path.join(o.dir, "r1_c03.csv"))?
+    let r3c5 = std.sys.Fs.read_text(std.path.join(o.dir, "r3_c05.csv"))?
+    let r1c5 = std.sys.Fs.read_text(std.path.join(o.dir, "r1_c05.csv"))?
+    let curves: [(str, str, str, str)] = [
+        ("R=3, 30%", "var(--one)", "", r3c3),
+        ("R=1, 30%", "var(--one)", "7 5", r1c3),
+        ("R=3, 50%", "var(--two)", "", r3c5),
+        ("R=1, 50%", "var(--two)", "7 5", r1c5),
+    ]
+    save(o.dir, "recovery.svg", spinorlm.plot.recovery(curves))?
+}
