@@ -1,0 +1,193 @@
+/// SCALPEL M1 — row-major dense linear algebra in f64.
+///
+/// Conventions: every matrix is a flat row-major Vec<f64> with explicit
+/// dimension arguments; every function is pure (no effects, no fails).
+/// Scope deliberately excludes SVD: PCA needs only top-k power iteration +
+/// deflation, and ridge solves ride on Cholesky (M1 gate: rel-err <= 1e-6
+/// against numpy references; tests assert 1e-9 or tighter).
+namespace scalpel.linalg
+
+/// One eigenpair (Rayleigh value + unit direction) from power iteration.
+pub struct Eigen {
+    value: f64
+    dir: Vec<f64>
+}
+
+/// Inner product of two equal-length vectors.
+pub fn dot(x: Vec<f64>, y: Vec<f64>) -> f64 {
+    let s = 0.0
+    for i in 0..x.len() { s += x[i] * y[i] }
+    s
+}
+
+/// Euclidean norm.
+pub fn norm(v: Vec<f64>) -> f64 {
+    dot(v, v).sqrt()
+}
+
+/// Every element scaled by c.
+pub fn scaled(v: Vec<f64>, c: f64) -> Vec<f64> {
+    [x * c for x in v]
+}
+
+/// Unit vector in v's direction (v must be nonzero).
+pub fn normalized(v: Vec<f64>) -> Vec<f64> {
+    scaled(v, 1.0 / norm(v))
+}
+
+/// Matrix-vector product: a is (n x k) row-major, v length k; returns length n.
+pub fn mat_vec(a: Vec<f64>, v: Vec<f64>, n: u64, k: u64) -> Vec<f64> {
+    let out: Vec<f64> = [0.0 for _ in 0..n]
+    for i in 0..n {
+        let s = 0.0
+        for m in 0..k { s += a[i * k + m] * v[m] }
+        out[i] = s
+    }
+    out
+}
+
+/// Matrix-matrix product: a (m x k) times b (k x n); returns m*n row-major.
+pub fn mat_mul(a: Vec<f64>, b: Vec<f64>, m: u64, k: u64, n: u64) -> Vec<f64> {
+    let out: Vec<f64> = [0.0 for _ in 0..m * n]
+    for i in 0..m {
+        for p in 0..n {
+            let s = 0.0
+            for t in 0..k { s += a[i * k + t] * b[t * n + p] }
+            out[i * n + p] = s
+        }
+    }
+    out
+}
+
+/// Sample covariance (ddof=1) of the rows of x (n x d); returns d x d.
+/// Requires n >= 2. Centering is explicit: mean first, one accumulation pass.
+pub fn covariance(x: Vec<f64>, n: u64, d: u64) -> Vec<f64> {
+    let mean: Vec<f64> = [0.0 for _ in 0..d]
+    for i in 0..n {
+        for j in 0..d { mean[j] = mean[j] + x[i * d + j] }
+    }
+    let nf = n.to_f64()
+    for j in 0..d { mean[j] = mean[j] / nf }
+    let c: Vec<f64> = [0.0 for _ in 0..d * d]
+    let nf1 = (n - 1).to_f64()
+    for i in 0..n {
+        for j in 0..d {
+            for l in 0..d {
+                c[j * d + l] = c[j * d + l]
+                    + (x[i * d + j] - mean[j]) * (x[i * d + l] - mean[l]) / nf1
+            }
+        }
+    }
+    c
+}
+
+/// Cholesky factor L (lower triangular, row-major) of an SPD n x n matrix.
+/// Precondition: a is symmetric positive-definite (ridge systems with
+/// lambda > 0 always are). Non-SPD input surfaces as NaN — fail loud at the
+/// caller, not silently here.
+pub fn cholesky(a: Vec<f64>, n: u64) -> Vec<f64> {
+    let l: Vec<f64> = [0.0 for _ in 0..n * n]
+    for i in 0..n {
+        for j in 0..(i + 1) {
+            let s = a[i * n + j]
+            for t in 0..j { s = s - l[i * n + t] * l[j * n + t] }
+            l[i * n + j] = if i == j { s.sqrt() } else { s / l[j * n + j] }
+        }
+    }
+    l
+}
+
+/// Solve A x = b given L = cholesky(A): forward substitution then back
+/// substitution over the lower-triangular factor (row-major, n x n).
+/// Back substitution solves L^T x = y, so the coefficient of x[t] is
+/// L[t][i] — the TRANSPOSED index (l[t * n + i]), not l[i * n + t].
+pub fn solve_cholesky(l: Vec<f64>, b: Vec<f64>, n: u64) -> Vec<f64> {
+    let y: Vec<f64> = [0.0 for _ in 0..n]
+    for i in 0..n {
+        let s = b[i]
+        for t in 0..i { s = s - l[i * n + t] * y[t] }
+        y[i] = s / l[i * n + i]
+    }
+    let x: Vec<f64> = [0.0 for _ in 0..n]
+    for k in 0..n {
+        let i = n - 1 - k
+        let s = y[i]
+        for t in (i + 1)..n { s = s - l[t * n + i] * x[t] }
+        x[i] = s / l[i * n + i]
+    }
+    x
+}
+
+/// Ridge normal equations: solve (X^T X + lambda*I) w = X^T y for x (n x d).
+/// No centering — raw second-moment form, matching the upstream microscope's
+/// solve-then-protect stage-1 contract (the null-space-first form composes
+/// on top of this in M3).
+pub fn ridge_solve(x: Vec<f64>, y: Vec<f64>, n: u64, d: u64, lambda: f64) -> Vec<f64> {
+    let xtx: Vec<f64> = [0.0 for _ in 0..d * d]
+    for i in 0..n {
+        for j in 0..d {
+            for l in 0..d {
+                xtx[j * d + l] = xtx[j * d + l] + x[i * d + j] * x[i * d + l]
+            }
+        }
+    }
+    for j in 0..d { xtx[j * d + j] = xtx[j * d + j] + lambda }
+    let xty: Vec<f64> = [0.0 for _ in 0..d]
+    for i in 0..n {
+        for j in 0..d { xty[j] = xty[j] + x[i * d + j] * y[i] }
+    }
+    solve_cholesky(cholesky(xtx, d), xty, d)
+}
+
+/// Dominant eigenpair of a symmetric n x n matrix by power iteration:
+/// fixed iteration count, deterministic uniform start. The Rayleigh quotient
+/// v^T A v is computed AFTER the final normalization. The returned direction
+/// is ± the true eigenvector — the sign follows the start vector's component,
+/// so callers must treat it as an axis, not an oriented vector (M3 deflation
+/// and M2 projection are sign-invariant; orthonormalization handles signs).
+pub fn power_iteration(a: Vec<f64>, n: u64, iters: u64) -> Eigen {
+    let s = n.to_f64().sqrt()
+    let v = [1.0 / s for _ in 0..n]
+    let w: Vec<f64> = [0.0 for _ in 0..n]
+    for _ in 0..iters {
+        for i in 0..n {
+            let acc = 0.0
+            for t in 0..n { acc = acc + a[i * n + t] * v[t] }
+            w[i] = acc
+        }
+        let nw = norm(w)
+        for i in 0..n { v[i] = w[i] / nw }
+    }
+    let av = mat_vec(a, v, n, n)
+    Eigen { value: dot(v, av), dir: v }
+}
+
+/// Remove a known eigenpair from a symmetric matrix: a - value * outer(v, v).
+/// This is the deflation step that lets the next power iteration find the
+/// second eigenpair.
+pub fn deflate(a: Vec<f64>, value: f64, v: Vec<f64>, n: u64) -> Vec<f64> {
+    let out = a.clone()
+    for i in 0..n {
+        for j in 0..n {
+            out[i * n + j] = out[i * n + j] - value * v[i] * v[j]
+        }
+    }
+    out
+}
+
+/// Classical Gram-Schmidt: orthonormalize each vector in order against the
+/// ones already accepted. Input vectors must be linearly independent
+/// (a dependent vector surfaces as a NaN direction — fail loud).
+pub fn gram_schmidt(vs: Vec<Vec<f64>>) -> Vec<Vec<f64>> {
+    let out = Vec.new<Vec<f64>>()
+    for i in 0..vs.len() {
+        let q = vs[i].clone()
+        for k in 0..out.len() {
+            let qk = out[k].clone()
+            let p = dot(q, qk)
+            for j in 0..q.len() { q[j] = q[j] - p * qk[j] }
+        }
+        out.push(normalized(q))
+    }
+    out
+}

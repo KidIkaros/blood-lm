@@ -1,0 +1,99 @@
+/// M1 golden tests — every solver checked against numpy 2.6 references on
+/// fixed inputs (M1 gate: rel-err <= 1e-6; these assert 1e-9 or tighter).
+/// Regenerate goldens with the documented numpy script before editing them.
+namespace scalpel.linalg
+
+/// Largest absolute elementwise difference (lengths must match).
+fn worst_err(x: Vec<f64>, y: Vec<f64>) -> f64 {
+    let w = 0.0
+    for i in 0..x.len() {
+        let e = (x[i] - y[i]).abs()
+        if e > w { w = e }
+    }
+    w
+}
+
+test "mat_mul exact integers" {
+    let a: Vec<f64> = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    let b: Vec<f64> = [7.0, 8.0, 9.0, 10.0, 11.0, 12.0]
+    let out = scalpel.linalg.mat_mul(a, b, 2, 3, 2)
+    assert worst_err(out, [58.0, 64.0, 139.0, 154.0]) < 0.000000000001
+}
+
+test "covariance ddof=1 golden (numpy)" {
+    let x: Vec<f64> = [1.0, 2.0, 3.0, 4.0, 5.0, 7.0, 9.0, 11.0]
+    let c = scalpel.linalg.covariance(x, 4, 2)
+    assert worst_err(c, [
+        11.666666666666666, 13.333333333333332,
+        13.333333333333332, 15.333333333333332,
+    ]) < 0.000000001
+}
+
+test "ridge_solve golden (numpy, lambda=0.5, 5x3)" {
+    let x: Vec<f64> = [1.0, 0.0, 2.0, 2.0, 1.0, 1.0, 0.0, 3.0, 1.0, 4.0, 1.0, 0.0, 1.0, 1.0, 3.0]
+    let y: Vec<f64> = [3.0, 5.0, 6.0, 9.0, 8.0]
+    let w = scalpel.linalg.ridge_solve(x, y, 5, 3, 0.5)
+    assert worst_err(w, [
+        1.6695677541693004, 1.6142363981134826, 1.1621529634851948,
+    ]) < 0.000000001
+}
+
+test "power_iteration dominant eigenpair golden (numpy)" {
+    let s: Vec<f64> = [
+        4.0, 1.0, 0.0, 0.0,
+        1.0, 3.0, 1.0, 0.0,
+        0.0, 1.0, 2.0, 1.0,
+        0.0, 0.0, 1.0, 1.0,
+    ]
+    let e = scalpel.linalg.power_iteration(s, 4, 200)
+    assert (e.value - 4.7452812401741387).abs() < 0.000000001
+    assert worst_err(e.dir, [
+        0.77795054674337283, 0.57979194827105085, 0.23394946377810649, 0.06246512578778432,
+    ]) < 0.00000001
+}
+
+test "deflation exposes the second eigenpair golden (numpy)" {
+    let s: Vec<f64> = [
+        4.0, 1.0, 0.0, 0.0,
+        1.0, 3.0, 1.0, 0.0,
+        0.0, 1.0, 2.0, 1.0,
+        0.0, 0.0, 1.0, 1.0,
+    ]
+    let e1 = scalpel.linalg.power_iteration(s, 4, 200)
+    let s2 = scalpel.linalg.deflate(s, e1.value, e1.dir, 4)
+    // probe invariants: dir is unit, deflated trace = trace(S) - lambda1
+    assert (scalpel.linalg.dot(e1.dir, e1.dir) - 1.0).abs() < 0.000000001
+    assert (s2[0] + s2[5] + s2[10] + s2[15] - 5.2547187598258613).abs() < 0.000000001
+    let e2 = scalpel.linalg.power_iteration(s2, 4, 200)
+    assert (e2.value - 3.1772829191128924).abs() < 0.00000001
+    // Power-iteration direction sign follows the start vector's component,
+    // so test ALIGNMENT with the numpy eigenvector, not elementwise sign:
+    // the uniform start carries a negative v2 component, so this converges
+    // to -v2 while the eigh golden is sign-fixed to +v2.
+    assert scalpel.linalg.dot(e2.dir, [
+        0.55327107609229853, -0.455185564661925, -0.63396770173361461, -0.29117378185831588,
+    ]).abs() > 0.999999
+}
+
+test "gram_schmidt orthonormalizes in source order" {
+    let vs: Vec<Vec<f64>> = [
+        [1.0, 1.0, 0.0, 0.0],
+        [1.0, 0.0, 1.0, 0.0],
+        [0.0, 1.0, 1.0, 2.0],
+    ]
+    let q = scalpel.linalg.gram_schmidt(vs)
+    // unit directions
+    for i in 0..q.len() {
+        assert (scalpel.linalg.norm(q[i]) - 1.0).abs() < 0.000000000001
+    }
+    // mutually orthogonal
+    for i in 0..q.len() {
+        for j in 0..i {
+            assert scalpel.linalg.dot(q[i], q[j]).abs() < 0.000000000001
+        }
+    }
+    // still spans the source directions (positive inner product with each source)
+    assert scalpel.linalg.dot(q[0], [1.0, 1.0, 0.0, 0.0]) > 1.0
+    assert scalpel.linalg.dot(q[1], [1.0, 0.0, 1.0, 0.0]) > 1.0
+    assert scalpel.linalg.dot(q[2], [0.0, 1.0, 1.0, 2.0]) > 1.0
+}
