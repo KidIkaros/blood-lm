@@ -63,6 +63,31 @@ Corpus: tiny Shakespeare — copy `data/tinyshakespeare.txt` (or fetch via clotg
 - Denoising CE (val 1.472) is **not comparable** to autoregressive bpc — targets include easy
   uncorrupted positions.
 
+## scalpel (weight-space surgery toolkit)
+
+`scalpel/` is a second workspace member: gradient-free weight-editing and
+activation-gating primitives (SCALPEL M1+M2).
+
+- **M1 `scalpel/linalg.blood`** — f64 row-major dense linear algebra:
+  covariance (ddof=1), Cholesky solve, ridge normal equations, power
+  iteration + deflation, Gram-Schmidt. 6 numpy-golden tests.
+- **M2 `scalpel/manifold.blood`** — unsupervised manifold gate over captured
+  residual states: top-k PCA axes (power iteration + deflation), two-sided
+  subspace-energy envelope, whitened in-span Mahalanobis (top-k only — a full
+  inverse amplifies noise directions on strongly low-rank data), residual-norm
+  ceiling, and two-sided rms (matched-norm gaussians are too uniform and fail
+  the floor). Thresholds = the calibration split's per-metric envelope
+  (resid ceiling skips its two largest outliers). Includes the three
+  adversarial decoy builders: norm-matched orthogonal, RMS-matched Gaussian,
+  cross-position permutation.
+- **M2 substrate adapter `spinorlm/capture.blood`** — residual-stream capture
+  from a trained checkpoint via public tape node values (no forward-pass
+  changes), and `spinorlm/capture_tests.blood` — the M2 receipt: structured
+  blob unit gate, plus the real-model run (trained R=3 denoiser, tiny-shakespeare
+  windows, single-position states, interleaved fit/calibrate/holdout split):
+  clean holdout pass >= 90% and all 60 adversarial decoys rejected at exactly
+  0.0 rate at k=32.
+
 ## Credits & licenses
 
 - [clotgpt](https://github.com/ksturtzkopf/clotgpt) — design base, MIT (`spinorlm/LICENSE`).

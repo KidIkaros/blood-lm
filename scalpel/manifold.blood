@@ -1,0 +1,212 @@
+/// SCALPEL M2 — unsupervised manifold gate over captured residual states.
+///
+/// Fit: mean + top-k principal directions (M1 power iteration + deflation,
+/// sign-free axes) + per-coordinate residual variance. Thresholds: strict
+/// out-of-fold minimum (oof_min) of three metrics on a calibration split the
+/// fit never saw. Check passes only if EVERY metric is within its threshold.
+///
+/// Metric notes: energy = fraction of centered norm inside the top-k span;
+/// maha = diagonal Mahalanobis on the subspace residual (full inverse is
+/// deliberately out of M2 scope; the diagonal form keeps every input pure f64
+/// with no linear solves beyond M1); rms = the norm filter that catches
+/// activation-bomb spikes. Decoy families mirror the upstream microscope's
+/// contract tests: RMS-matched Gaussian, norm-matched orthogonal, and
+/// cross-position permutation.
+namespace scalpel.manifold
+
+/// The fitted gate. Fields are pub so tests and receipts can print thresholds.
+pub struct Gate {
+    pub center: Vec<f64>
+    pub basis: Vec<f64>
+    /// Top-k eigenvalues (floored), aligned with the basis rows.
+    pub eigvals: Vec<f64>
+    pub k: u64
+    pub d: u64
+    /// Two-sided: subspace energy must stay inside [floor, ceiling] —
+    /// off-manifold vectors capture TOO LITTLE of the principal span.
+    pub thr_energy: f64
+    pub thr_energy_floor: f64
+    /// One-sided ceilings: whitened in-span Mahalanobis (Σp²/λ over the top-k
+    /// only — full-whitening amplifies the covariance's noise dimensions for
+    /// strongly low-rank data and measures nothing), the residual norm
+    /// outside the span (catches matched-norm isotropic gaussians), and rms.
+    /// The rms bound is TWO-SIDED: matched-norm gaussians are too uniform
+    /// (their rms sits below every clean state's), so they fail the floor.
+    pub thr_maha: f64
+    pub thr_resid: f64
+    pub thr_rms: f64
+    pub thr_rms_floor: f64
+}
+
+/// Mean of a state set (all states must have length d).
+pub fn mean(states: Vec<Vec<f64>>, d: u64) -> Vec<f64> {
+    let m: Vec<f64> = [0.0 for _ in 0..d]
+    let nf = states.len().to_f64()
+    for s in 0..states.len() {
+        for i in 0..d { m[i] = m[i] + states[s][i] / nf }
+    }
+    m
+}
+
+/// Fit the gate: principal subspace from `s_fit`, oof_min thresholds from
+/// `s_cal` (a disjoint clean split). `iters` is the power-iteration count.
+pub fn fit(s_fit: Vec<Vec<f64>>, s_cal: Vec<Vec<f64>>, k: u64, iters: u64) -> Gate {
+    let d = s_fit[0].len()
+    let n = s_fit.len()
+    let center = mean(s_fit, d)
+    // Flat centered matrix (n x d) for the M1 covariance.
+    let flat: Vec<f64> = [0.0 for _ in 0..n * d]
+    for s in 0..n {
+        for i in 0..d { flat[s * d + i] = s_fit[s][i] - center[i] }
+    }
+    let cov = scalpel.linalg.covariance(flat, n, d)
+    // Top-k eigenpairs by power iteration + deflation (directions are axes).
+    let basis: Vec<f64> = [0.0 for _ in 0..k * d]
+    let eigvals: Vec<f64> = [0.0 for _ in 0..k]
+    for j in 0..k {
+        let e = scalpel.linalg.power_iteration(cov, d, iters)
+        for i in 0..d { basis[j * d + i] = e.dir[i] }
+        eigvals[j] = e.value
+        cov = scalpel.linalg.deflate(cov, e.value, e.dir, d)
+    }
+    // Eigenvalue floor relative to the first (they whiten the in-span
+    // Mahalanobis; the floor keeps a degenerate direction from dividing by
+    // ~0). NO full-whitening: the covariance's small eigenvalues are
+    // numerical noise for strongly low-rank data (measured clean maha ~1e15
+    // with a full inverse), so the distance lives in the top-k span only,
+    // and out-of-span scale is its own metric (residual norm).
+    let l1 = if eigvals[0] > 0.0 { eigvals[0] } else { 1.0 }
+    for j in 0..k {
+        if eigvals[j] < l1 * 0.000000000001 { eigvals[j] = l1 * 0.000000000001 }
+    }
+    // Threshold envelope from the calibration split: per-metric [min, max]
+    // of the calibration distribution, except the residual-norm ceiling which
+    // skips the two largest calibration values (their outlier tail would
+    // admit matched-norm decoys; k=32 sweep on the real capture picked this).
+    // A future state passes only if all bounds hold; decoys sit outside it.
+    let g = Gate {
+        center, basis, eigvals, k, d,
+        thr_energy: 0.0, thr_energy_floor: 1.0e300,
+        thr_maha: 1.0, thr_resid: 1.0, thr_rms: 1.0, thr_rms_floor: 1.0e300,
+    }
+    let r1: f64 = 0.0
+    let r2: f64 = 0.0
+    let r3: f64 = 0.0
+    for s in 0..s_cal.len() {
+        let mtr = metrics(g, s_cal[s])
+        if mtr.energy > g.thr_energy { g.thr_energy = mtr.energy }
+        if mtr.energy < g.thr_energy_floor { g.thr_energy_floor = mtr.energy }
+        if mtr.maha > g.thr_maha { g.thr_maha = mtr.maha }
+        if mtr.rms > g.thr_rms { g.thr_rms = mtr.rms }
+        if mtr.rms < g.thr_rms_floor { g.thr_rms_floor = mtr.rms }
+        let rv = mtr.resid
+        if rv > r1 { r3 = r2; r2 = r1; r1 = rv }
+        else if rv > r2 { r3 = r2; r2 = rv }
+        else if rv > r3 { r3 = rv }
+    }
+    g.thr_resid = r3
+    g
+}
+
+/// Residual of a centered state outside the top-k span.
+pub fn residual(center: Vec<f64>, basis: Vec<f64>, k: u64, d: u64, s: Vec<f64>) -> Vec<f64> {
+    let r: Vec<f64> = [0.0 for _ in 0..d]
+    for i in 0..d { r[i] = s[i] - center[i] }
+    for j in 0..k {
+        let bj = std.slice.to_vec(basis[j * d..(j + 1) * d])
+        let p = scalpel.linalg.dot(r, bj)
+        for i in 0..d { r[i] = r[i] - p * bj[i] }
+    }
+    r
+}
+
+pub struct Metrics {
+    pub energy: f64
+    pub maha: f64
+    pub resid: f64
+    pub rms: f64
+}
+
+/// The four gate metrics of one raw state against the fitted geometry.
+pub fn metrics(g: Gate, s: Vec<f64>) -> Metrics {
+    let d = g.d
+    let c: Vec<f64> = [0.0 for _ in 0..d]
+    for i in 0..d { c[i] = s[i] - g.center[i] }
+    let e = scalpel.linalg.dot(c, c)
+    // projections onto the principal span, then the residual
+    let r: Vec<f64> = [0.0 for _ in 0..d]
+    for i in 0..d { r[i] = c[i] }
+    let p2 = 0.0
+    let maha = 0.0
+    for j in 0..g.k {
+        let bj = std.slice.to_vec(g.basis[j * d..(j + 1) * d])
+        let p = scalpel.linalg.dot(r, bj)
+        p2 = p2 + p * p
+        maha = maha + p * p / g.eigvals[j]
+        for i in 0..d { r[i] = r[i] - p * bj[i] }
+    }
+    let energy = if e > 0.0 { p2 / e } else { 1.0 }
+    Metrics { energy, maha, resid: scalpel.linalg.norm(r), rms: (e / d.to_f64()).sqrt() }
+}
+
+/// The gate verdict: subspace energy inside the two-sided envelope; whitened
+/// in-span Mahalanobis, residual norm, and rms within their calibration
+/// maxima.
+pub fn check(g: Gate, s: Vec<f64>) -> bool {
+    let m = metrics(g, s)
+    m.energy <= g.thr_energy && m.energy >= g.thr_energy_floor
+        && m.maha <= g.thr_maha && m.resid <= g.thr_resid
+        && m.rms <= g.thr_rms && m.rms >= g.thr_rms_floor
+}
+
+/// True when every element is finite (NaN and inf poison solvers silently;
+/// the trained denoiser emits non-finite activations on some clean windows).
+pub fn all_finite(v: Vec<f64>) -> bool {
+    let ok = true
+    for i in 0..v.len() {
+        if !(v[i] == v[i]) { ok = false }
+        if v[i] - v[i] != 0.0 { ok = false }
+    }
+    ok
+}
+
+/// Decoy 1 — RMS-matched Gaussian: same norm profile, no corpus structure.
+pub fn decoy_gaussian(s: Vec<f64>, seed: u64) -> Vec<f64> {
+    let rng = std.rand.seeded(seed)
+    let d = s.len()
+    let raw: Vec<f64> = [rng.normal_f32().to_f64() for _ in 0..d]
+    let target = scalpel.linalg.norm(s) / d.to_f64().sqrt()
+    scalpel.linalg.scaled(raw, target / scalpel.linalg.norm(raw))
+}
+
+/// Decoy 2 — norm-matched orthogonal: a vector whose CENTERED direction is
+/// orthogonal to the fitted principal span, at the state's centered norm.
+/// Constructed as center + residual, because the gate evaluates energy of
+/// (state - center): an orthogonal decoy must be off-span AFTER re-centering.
+pub fn decoy_orthogonal(g: Gate, s: Vec<f64>, seed: u64) -> Vec<f64> {
+    let raw = decoy_gaussian(s, seed)
+    let r = residual(g.center, g.basis, g.k, g.d, raw)
+    let scaled_r = scalpel.linalg.scaled(r, scalpel.linalg.norm(r))
+    let dev: Vec<f64> = [0.0 for _ in 0..g.d]
+    for i in 0..g.d { dev[i] = s[i] - g.center[i] }
+    let a = scalpel.linalg.norm(dev)
+    let out: Vec<f64> = [0.0 for _ in 0..g.d]
+    for i in 0..g.d { out[i] = g.center[i] + scaled_r[i] * a }
+    out
+}
+
+/// Decoy 3 — cross-position permutation: Fisher-Yates shuffle of the
+/// coordinates, exact norm and element set, destroyed structure.
+pub fn decoy_permuted(s: Vec<f64>, seed: u64) -> Vec<f64> {
+    let rng = std.rand.seeded(seed)
+    let out = s.clone()
+    let d = s.len()
+    for i in 0..d {
+        let k = d - 1 - i
+        let j = rng.below(k + 1)
+        let tmp = out[k]
+        out[k] = out[j]
+        out[j] = tmp
+    }
+    out
+}

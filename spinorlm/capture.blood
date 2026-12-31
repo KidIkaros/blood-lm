@@ -1,0 +1,78 @@
+/// SCALPEL M2 substrate adapter — capture residual-stream states from a
+/// trained spinorlm model.
+///
+/// The tape's node values are public (`spinorlm.graph.Tape.vals`), so capture
+/// needs no graph changes: build with `seqs = 1`, run
+/// `forward(.., training = false)`, and read two node ids —
+///   post-embed residual: `params.len() + 3`   (tokens, positions, sum, dropout)
+///   final residual:      `vals.len() - 4`     (…, x, ln_f, logits, loss)
+/// Both are shape-checked (`block_size * n_embd` f32s), so a build-order
+/// change fails loudly here instead of silently gating the wrong node.
+namespace spinorlm.capture
+
+/// A trained model plus every state captured from clean windows.
+pub struct Captured {
+    pub config: spinorlm.model.Config
+    /// Final-residual state of every kept position of every window (f64).
+    pub states: Vec<Vec<f64>>
+    /// Post-embed residual states, same ordering (kept for receipts).
+    pub embed_states: Vec<Vec<f64>>
+    pub window_tokens: u64
+    pub id_embed: u64
+    pub id_final: u64
+}
+
+/// Read a SPINLM01 checkpoint from disk.
+pub fn load_model(path: str) -> spinorlm.checkpoint.Model needs { std.sys.Fs } fails { std.sys.IoError, spinorlm.checkpoint.Bad } {
+    spinorlm.checkpoint.decode(std.sys.Fs.read(path)?)?
+}
+
+/// Run clean token windows through the model and harvest residual states.
+///
+/// `windows` are raw token sequences, each exactly `block_size` long (the
+/// caller slices them out of an encoded corpus). Each window is one forward
+/// pass with `seqs = 1`; positions before `skip` are dropped, because the
+/// first positions see almost no context and sit in a different residual
+/// regime than the rest (keep the clean set unimodal).
+pub fn capture(m: spinorlm.checkpoint.Model, windows: Vec<Vec<u8>>, skip: u64) -> Captured {
+    let c = m.config
+    let d = c.n_embd
+    let t_len = c.block_size
+    let g = spinorlm.model.build(c, m.params, 1, 0.0)
+    let t = spinorlm.graph.Tape.new(g, t_len, 9)
+    for i in 0..t_len { t.targets[i] = 0 }
+    let id_embed = m.params.len() + 3
+    let id_final = t.vals.len() - 4
+    // shape tripwires: both capture nodes hold block_size x n_embd values
+    assert t.vals[id_embed].len() == t_len * d
+    assert t.vals[id_final].len() == t_len * d
+    let states: Vec<Vec<f64>> = []
+    let embed_states: Vec<Vec<f64>> = []
+    for w in 0..windows.len() {
+        let toks = windows[w]
+        for i in 0..t_len { t.tokens[i] = toks[i].to_u64() }
+        spinorlm.graph.forward(g, m.params, mut t, false)
+        for r in skip..t_len {
+            let row_e: Vec<f64> = [t.vals[id_embed][r * d + i].to_f64() for i in 0..d]
+            let row_f: Vec<f64> = [t.vals[id_final][r * d + i].to_f64() for i in 0..d]
+            embed_states.push(row_e)
+            states.push(row_f)
+        }
+    }
+    Captured {
+        config: c, states, embed_states,
+        window_tokens: t_len, id_embed, id_final,
+    }
+}
+
+/// Slice an encoded token stream into `count` disjoint windows of exactly
+/// `block` tokens, starting at `from` (the trainer's window shape, minus the
+/// target shift — capture needs no targets).
+pub fn windows_of(stream: [u8], from: u64, count: u64, block: u64) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = []
+    for w in 0..count {
+        let at = from + w * block
+        out.push(std.slice.to_vec(stream[at..at + block]))
+    }
+    out
+}

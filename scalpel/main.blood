@@ -1,10 +1,3 @@
-/// SCALPEL M1: dense linear-algebra primitives for activation reading and
-/// gradient-free weight edits (see linalg.blood + linalg_tests.blood).
-/// Reference-checked against numpy goldens on fixed inputs.
-pub fn main() fails { std.sys.IoError } {
-    provide { std.sys.Host } {
-        let b = std.bytes.Bytes.new()
-        b.push_str("scalpel: weight-space surgery primitives — M1 linalg (see linalg_tests.blood)\n")
-        std.sys.Stdio.write_out(std.bytes.Bytes.into_vec(b))?
-    }
-}
+/// SCALPEL: weight-space surgery primitives (library). See linalg.blood and
+/// manifold.blood; the substrate-side capture adapter lives in spinorlm.
+pub fn main() -> u8 { 0 }

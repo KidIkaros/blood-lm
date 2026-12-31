@@ -2,4 +2,5 @@ Package {
     name: "spinorlm"
     version: "0.1.0"
     entry: "spinorlm.main"
+    deps: [Dep { name: "scalpel", source: .Path { path: "../scalpel" } }]
 }

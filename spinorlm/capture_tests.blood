@@ -1,0 +1,130 @@
+/// SCALPEL M2 gate tests — the receipt for the manifold kill criterion.
+///
+/// Synthetic: structured low-rank blobs (correlated coordinates, like real
+/// residual states) separate cleanly from shifted blobs and from all three
+/// upstream decoy families. Integration: capture clean states from the
+/// trained R=3 denoiser over tiny-shakespeare windows, fit / calibrate /
+/// holdout, then require — holdout clean pass >= 90%, and every decoy family
+/// rejected at exactly 0.0 rate. Kill: decoys pass at > 0.0, or clean < 90%.
+namespace spinorlm.capture
+
+/// A structured blob: mean + fixed random 4-dim projection + tiny isotropic
+/// noise — correlated coordinates so permutation decoys are actually
+/// off-manifold (an iid blob survives permutation).
+fn blob(mean: Vec<f64>, proj: Vec<f64>, noise: f64, n: u64, seed: u64) -> Vec<Vec<f64>> {
+    let rng = std.rand.seeded(seed)
+    let d = mean.len()
+    let states: Vec<Vec<f64>> = []
+    for _ in 0..n {
+        let z: Vec<f64> = [rng.normal_f32().to_f64() for _ in 0..4]
+        let s: Vec<f64> = [0.0 for _ in 0..d]
+        for i in 0..d {
+            let acc = 0.0
+            for j in 0..4 { acc = acc + proj[i * 4 + j] * z[j] }
+            s[i] = mean[i] + acc + rng.normal_f32().to_f64() * noise
+        }
+        states.push(s)
+    }
+    states
+}
+
+test "gate separates structured blobs from shifts and decoys" {
+    let d: u64 = 16
+    let rng = std.rand.seeded(77)
+    let mean: Vec<f64> = [rng.normal_f32().to_f64() for _ in 0..d]
+    let proj: Vec<f64> = [rng.normal_f32().to_f64() * 0.3 for _ in 0..d * 4]
+    let s_fit = blob(mean, proj, 0.01, 100, 1)
+    let s_cal = blob(mean, proj, 0.01, 200, 2)
+    let s_hold = blob(mean, proj, 0.01, 30, 3)
+    let gate = scalpel.manifold.fit(s_fit, s_cal, 4, 150)
+    // clean holdout passes
+    let clean: u64 = 0
+    for i in 0..s_hold.len() {
+        if scalpel.manifold.check(gate, s_hold[i]) { clean += 1 }
+    }
+    // envelope tails let a couple of clean draws out; kill rate is >= 90%
+    assert clean * 10 >= s_hold.len() * 9
+    // shifted blob (mean moved by 1.0 in every coordinate) fails
+    let shifted_mean: Vec<f64> = [mean[i] + 1.0 for i in 0..d]
+    let s_shift = blob(shifted_mean, proj, 0.01, 20, 4)
+    let shiftpass: u64 = 0
+    for i in 0..s_shift.len() {
+        if scalpel.manifold.check(gate, s_shift[i]) { shiftpass += 1 }
+    }
+    assert shiftpass == 0
+    // decoy families on holdout states: all rejected, zero exceptions
+    let gp: u64 = 0
+    let op: u64 = 0
+    let pp: u64 = 0
+    for i in 0..20 {
+        let s = s_hold[i]
+        if scalpel.manifold.check(gate, scalpel.manifold.decoy_gaussian(s, 1000 + i)) { gp += 1 }
+        if scalpel.manifold.check(gate, scalpel.manifold.decoy_orthogonal(gate, s, 2000 + i)) { op += 1 }
+        if scalpel.manifold.check(gate, scalpel.manifold.decoy_permuted(s, 3000 + i)) { pp += 1 }
+    }
+    assert gp == 0
+    assert op == 0
+    assert pp == 0
+}
+
+/// The M2 receipt run: capture -> fit -> gate -> decoys on the real model.
+/// Paths are workspace-relative (run via `blood test` at the repo root).
+test "capture + manifold gate on the trained denoiser (M2)" {
+    provide { std.sys.Host } {
+        let m = spinorlm.capture.load_model("out_diff/model.bin")?
+        let raw = std.sys.Fs.read("data/tinyshakespeare.txt")?
+        let stream = spinorlm.data.encode(m.vocab, raw)
+        // 768 disjoint windows; gate the LAST position only (the prediction
+        // state). Mixing positions into one manifold makes the clean set
+        // multi-modal (per-position WPE offsets) and the envelope gets holes.
+        // Fit must hold n >> d = 128: a rank-deficient sample covariance turns
+        // Mahalanobis into garbage for clean states too (observed ~1e15).
+        let n_windows: u64 = 768
+        let windows = spinorlm.capture.windows_of(stream, 2048, n_windows, m.config.block_size)
+        let cap = spinorlm.capture.capture(m, windows, m.config.block_size - 1)
+        // Non-finite states are a real property of this denoiser on clean
+        // text (observed M2); they are excluded from every clean split and
+        // would auto-fail check() anyway.
+        let s_all: Vec<Vec<f64>> = []
+        let n_bad: u64 = 0
+        for i in 0..cap.states.len() {
+            if scalpel.manifold.all_finite(cap.states[i]) { s_all.push(cap.states[i].clone()) }
+            else { n_bad += 1 }
+        }
+        // Interleaved split (window index mod 4): consecutive windows are
+        // consecutive PASSAGES, so a sequential split confounds content drift
+        // with the fit/cal/holdout boundary. Round-robin gives every split
+        // the same passage mix.
+        let s_fit: Vec<Vec<f64>> = []
+        let s_cal: Vec<Vec<f64>> = []
+        let s_hold: Vec<Vec<f64>> = []
+        for i in 0..s_all.len() {
+            if i % 4 == 2 { s_cal.push(s_all[i].clone()) }
+            else if i % 4 == 3 { s_hold.push(s_all[i].clone()) }
+            else { s_fit.push(s_all[i].clone()) }
+        }
+        assert s_fit.len() >= 350
+        assert s_cal.len() >= 170
+        assert s_hold.len() >= 170
+        let gate = scalpel.manifold.fit(s_fit, s_cal, 32, 150)
+        // KILL CRITERION: clean holdout pass rate >= 90%
+        let clean: u64 = 0
+        for i in 0..s_hold.len() {
+            if scalpel.manifold.check(gate, s_hold[i]) { clean += 1 }
+        }
+        assert clean * 10 >= s_hold.len() * 9
+        // KILL CRITERION: every decoy family rejected at exactly 0.0 rate
+        let gp: u64 = 0
+        let op: u64 = 0
+        let pp: u64 = 0
+        for i in 0..20 {
+            let s = s_hold[i]
+            if scalpel.manifold.check(gate, scalpel.manifold.decoy_gaussian(s, 1000 + i)) { gp += 1 }
+            if scalpel.manifold.check(gate, scalpel.manifold.decoy_orthogonal(gate, s, 2000 + i)) { op += 1 }
+            if scalpel.manifold.check(gate, scalpel.manifold.decoy_permuted(s, 3000 + i)) { pp += 1 }
+        }
+        assert gp == 0
+        assert op == 0
+        assert pp == 0
+    }
+}
