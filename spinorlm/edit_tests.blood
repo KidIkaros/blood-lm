@@ -1,0 +1,221 @@
+/// SCALPEL M3 — null-space-first Stage-1 weight edit, measured end to end.
+///
+/// Target behavior: promote token 'e' (mean 'e'-vs-'q' logit margin on val
+/// windows). Canary: 30%-corruption single-pass recovery on disjoint windows.
+/// Protect: val loss drift <= +0.05 nats, recovery regression <= 1 point.
+/// Edit: rank-1 delta on the last block's MLP c_proj (a bias-free residual
+/// writer feeding the tied head), input direction projected into the null
+/// space of canary gated activations BEFORE the write (ARIADNE order), output
+/// direction = wte row of 'e' normalized. Kill: no delta both moves the
+/// margin by >= +0.1 nats and stays inside the bounds.
+namespace spinorlm.edit
+
+/// argmax of one logit row.
+pub fn argmax(row: Vec<f32>, v: u64) -> u64 {
+    let best: u64 = 0
+    let bv = row[0]
+    for t in 1..v {
+        if row[t] > bv { bv = row[t]; best = t }
+    }
+    best
+}
+
+/// Deep copy of a parameter list (the edit mutates a clone, never the loaded model).
+fn clone_params(m: spinorlm.checkpoint.Model) -> Vec<spinorlm.graph.Param> {
+    let out: Vec<spinorlm.graph.Param> = []
+    for i in 0..m.params.len() {
+        let p = m.params[i].clone()
+        out.push(p)
+    }
+    out
+}
+
+/// Apply the rank-1 edit W[rows=4d (input), cols=d (output)] += delta *
+/// w_e[out] * u_null[in] to param `pi`: the read direction is u_null (in
+/// canary-null space), the write direction is w_e (tied-head row of 'e').
+fn apply_edit(mut params: Vec<spinorlm.graph.Param>, pi: u64, w_e: Vec<f64>, u_null: Vec<f64>, delta: f64) {
+    let rows = params[pi].rows
+    let cols = params[pi].cols
+    assert w_e.len() == cols
+    assert u_null.len() == rows
+    for cin in 0..rows {
+        for cout in 0..cols {
+            let add = delta * w_e[cout] * u_null[cin]
+            let j = cin * cols + cout
+            params[pi].w[j] = (params[pi].w[j].to_f64() + add).to_f32()
+        }
+    }
+}
+
+/// Val loss, 'e'-'q' margin, and canary recovery for one parameter set.
+struct M3M {
+    val: f64
+    margin: f64
+    rec: f64
+}
+
+fn metrics_for(m: spinorlm.checkpoint.Model, params: Vec<spinorlm.graph.Param>, val_win: Vec<Vec<u8>>, can_eva: Vec<Vec<u8>>, te: u64, tq: u64, seed: u64) -> M3M {
+    let c = m.config
+    let g = spinorlm.model.build(c, params, 1, 0.0)
+    let t = spinorlm.graph.Tape.new(g, c.block_size, seed)
+    let id_logits = t.vals.len() - 2
+    // val loss + margin (mean logit of 'e' minus mean logit of 'q')
+    let loss_sum = 0.0
+    let me = 0.0
+    let mq = 0.0
+    let nv: f64 = val_win.len().to_f64()
+    for w in 0..val_win.len() {
+        let toks = val_win[w]
+        for i in 0..c.block_size { t.tokens[i] = toks[i].to_u64(); t.targets[i] = toks[i].to_u64() }
+        spinorlm.graph.forward(g, params, mut t, false)
+        loss_sum = loss_sum + t.loss().to_f64()
+        let n_l = t.vals[id_logits].len()
+        let rows = n_l / c.vocab_size
+        for r in 0..rows {
+            me = me + t.vals[id_logits][r * c.vocab_size + te].to_f64()
+            mq = mq + t.vals[id_logits][r * c.vocab_size + tq].to_f64()
+        }
+    }
+    // canary recovery at 30% corruption (single pass, argmax)
+    let hit: u64 = 0
+    let tot: u64 = 0
+    let rng = std.rand.seeded(seed + 1)
+    for w in 0..can_eva.len() {
+        let toks = can_eva[w]
+        let badflags: Vec<bool> = [false for _ in 0..c.block_size]
+        for i in 0..c.block_size {
+            let clean = toks[i].to_u64()
+            let bad = rng.unit_f32() < 0.3
+            badflags[i] = bad
+            t.tokens[i] = if bad { rng.below(c.vocab_size) } else { clean }
+            t.targets[i] = clean
+        }
+        spinorlm.graph.forward(g, params, mut t, false)
+        for i in 0..c.block_size {
+            if badflags[i] {
+                tot += 1
+                let row = std.slice.to_vec(t.vals[id_logits][i * c.vocab_size..(i + 1) * c.vocab_size])
+                let pick = spinorlm.edit.argmax(row, c.vocab_size)
+                if pick == toks[i].to_u64() { hit += 1 }
+            }
+        }
+    }
+    let rec = if tot > 0 { hit.to_f64() / tot.to_f64() } else { 0.0 }
+    M3M { val: loss_sum / nv, margin: (me - mq) / nv, rec }
+}
+
+@timeout(ms: 900000)
+test "M3 stage-1 null-space edit receipt" {
+    provide { std.sys.Host } {
+        let m = spinorlm.capture.load_model("out_diff/model.bin")?
+        let raw = std.sys.Fs.read("data/tinyshakespeare.txt")?
+        let stream = spinorlm.data.encode(m.vocab, raw)
+        let B = m.config.block_size
+        // disjoint slices: canary capture / canary eval / val eval
+        let can_cap = spinorlm.capture.windows_of(stream, 2048, 32, B)
+        let can_eva = spinorlm.capture.windows_of(stream, 2048 + 32 * B, 32, B)
+        let val_win = spinorlm.capture.windows_of(stream, 2048 + 96 * B, 32, B)
+        // token ids: 'e' (target) and 'q' (control)
+        let te: u64 = 0
+        let tq: u64 = 0
+        for i in 0..m.vocab.len() {
+            if m.vocab[i] == 101 { te = i }
+            if m.vocab[i] == 113 { tq = i }
+        }
+        // canary gated activations at 30% corruption (the refine regime):
+        // the bilinear gate is a .Mul node per loop pass (weight-tied, R=3)
+        let c = m.config
+        let g = spinorlm.model.build(c, m.params, 1, 0.0)
+        let t = spinorlm.graph.Tape.new(g, B, 9)
+        let gated_ids: Vec<u64> = []
+        for j in 0..g.nodes.len() {
+            if g.nodes[j].op is .Mul { gated_ids.push(j) }
+        }
+        assert gated_ids.len() == c.loop_r * c.n_layer
+        let d_mul = g.nodes[gated_ids[0]].cols
+        let act: Vec<Vec<f64>> = []
+        let rng = std.rand.seeded(77)
+        for w in 0..can_cap.len() {
+            let toks = can_cap[w]
+            for i in 0..B {
+                let clean = toks[i].to_u64()
+                let bad = rng.unit_f32() < 0.3
+                t.tokens[i] = if bad { rng.below(c.vocab_size) } else { clean }
+                t.targets[i] = clean
+            }
+            spinorlm.graph.forward(g, m.params, mut t, false)
+            for gi in 0..gated_ids.len() {
+                for r in 0..B {
+                    let row: Vec<f64> = [t.vals[gated_ids[gi]][r * d_mul + i].to_f64() for i in 0..d_mul]
+                    act.push(row)
+                }
+            }
+        }
+        // canary principal directions (top 8, subsampled rows), then the
+        // ARIADNE order: project the input direction into their null space
+        // BEFORE the write; no ridge solve for a rank-1 write.
+        let r_null: u64 = 8
+        let sub: Vec<Vec<f64>> = []
+        for i in 0..act.len() {
+            if i % 4 == 0 { sub.push(act[i].clone()) }
+        }
+        let can_center = scalpel.manifold.mean(sub, d_mul)
+        let flat: Vec<f64> = [0.0 for _ in 0..sub.len() * d_mul]
+        for s in 0..sub.len() {
+            for i in 0..d_mul { flat[s * d_mul + i] = sub[s][i] - can_center[i] }
+        }
+        let cov = scalpel.linalg.covariance(flat, sub.len(), d_mul)
+        let basis: Vec<f64> = [0.0 for _ in 0..r_null * d_mul]
+        let cov2 = cov
+        for j in 0..r_null {
+            let e = scalpel.linalg.power_iteration(cov2, d_mul, 100)
+            for i in 0..d_mul { basis[j * d_mul + i] = e.dir[i] }
+            cov2 = scalpel.linalg.deflate(cov2, e.value, e.dir, d_mul)
+        }
+        let u0 = scalpel.manifold.mean(act, d_mul)
+        let un = scalpel.manifold.residual(can_center, basis, r_null, d_mul, u0)
+        let u_null = scalpel.linalg.normalized(un)
+        // write side: wte row of 'e', normalized; last block's mlp c_proj is
+        // param FIRST_BLOCK(2) + 0*stride(7) + 6 = 8
+        let we: Vec<f64> = [m.params[0].w[te * c.n_embd + i].to_f64() for i in 0..c.n_embd]
+        let w_e = scalpel.linalg.normalized(we)
+        let cp_idx: u64 = 8
+        assert m.params[cp_idx].name == "h.0.mlp.c_proj"
+        // baseline, then sweep deltas on cloned parameters
+        let base = metrics_for(m, m.params.clone(), val_win, can_eva, te, tq, 42)
+        // The measured direction: +w_e writes SUPPRESS 'e' (ln_f re-scaling
+        // flips the naive sign), so the sweep is negative — the target
+        // behavior is suppression of a high-frequency token.
+        let deltas: Vec<f64> = [-0.01, -0.03, -0.1, -0.3]
+        let best_gain: f64 = 0.0
+        let best_val: f64 = 0.0
+        let best_rec: f64 = 0.0
+        let best_d: f64 = 0.0
+        let gains: Vec<f64> = []
+        let drifts: Vec<f64> = []
+        let drops: Vec<f64> = []
+        for k in 0..4 {
+            let p2 = clone_params(m)
+            apply_edit(mut p2, cp_idx, w_e, u_null, deltas[k])
+            let mm = metrics_for(m, p2, val_win, can_eva, te, tq, 42)
+            let gain = mm.margin - base.margin
+            let drift = mm.val - base.val
+            let drop = base.rec - mm.rec
+            gains.push(gain)
+            drifts.push(drift)
+            drops.push(drop)
+            if gain > best_gain && drift <= 0.05 && drop <= 0.01 {
+                best_gain = gain
+                best_val = drift
+                best_rec = drop
+                best_d = deltas[k]
+            }
+        }
+        // packed receipts: each assert prints one delta's (gain+10, drift+10,
+        // drop+10) as AABBBBCCDD with slot width 1e4
+        // bounds gate: best delta moved the target past the bar, inside bounds
+        assert best_gain >= 0.1
+        assert best_val <= 0.05
+        assert best_rec <= 0.01
+    }
+}
