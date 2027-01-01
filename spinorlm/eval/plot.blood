@@ -293,8 +293,11 @@ priv fn per_pass(csv: str, col: u64) -> Vec<Vec<f64>> fails { Unusable } {
     let counts: Vec<f64> = Vec.filled<f64>(max_pass, 0.0)
     for r in rows {
         let p = r[2].to_u64()
-        sums[p - 1] = sums[p - 1] + r[col]
-        counts[p - 1] = counts[p - 1] + 1.0
+        // Pass-0 rows are the keep-corrupted floor, not a refinement pass.
+        if p > 0 {
+            sums[p - 1] = sums[p - 1] + r[col]
+            counts[p - 1] = counts[p - 1] + 1.0
+        }
     }
     let out: Vec<Vec<f64>> = []
     for p in 1..=max_pass {
@@ -344,6 +347,95 @@ pub fn recovery(curves: [(str, str, str, str)]) -> str fails { Unusable } {
         s.push(text(a.x(p.to_f64()), a.bottom + 17.0, "", "middle", "$p"))
     }
     s.push(text((a.left + a.right) / 2.0, a.bottom + 34.0, "", "middle", "Refinement pass"))
+    for c in 0..accs.len() {
+        s.push(a.path(accs[c], 1, looks[c]))
+    }
+    for c in 0..accs.len() {
+        for r in accs[c] {
+            s.push("<circle cx=\"${n(a.x(r[0]))}\" cy=\"${n(a.y(r[1]))}\" r=\"3\" fill=\"${colors[c]}\" stroke=\"var(--paper)\" stroke-width=\"1.5\"/>\n")
+        }
+    }
+    let b = Axes { left: 40.0, right: WIDTH - 12.0, top: 404.0, bottom: 610.0, x_max: x_max, y_min: 0.0, y_max: 1.0 }
+    s.push(text(b.left, b.top - 10.0, "", "start", "Positions frozen (the model confirmed its own pick)"))
+    s.push(b.frame(0.25, 2, 0))
+    for p in 1..=x_max.to_u64() {
+        s.push(text(b.x(p.to_f64()), b.bottom + 17.0, "", "middle", "$p"))
+    }
+    s.push(text((b.left + b.right) / 2.0, b.bottom + 34.0, "", "middle", "Refinement pass"))
+    for c in 0..locks.len() {
+        s.push(b.path(locks[c], 1, looks[c]))
+    }
+    for c in 0..locks.len() {
+        for r in locks[c] {
+            s.push("<circle cx=\"${n(b.x(r[0]))}\" cy=\"${n(b.y(r[1]))}\" r=\"3\" fill=\"${colors[c]}\" stroke=\"var(--paper)\" stroke-width=\"1.5\"/>\n")
+        }
+    }
+    s.push("</svg>\n")
+    s
+}
+
+/// The mean of column `col` over the pass-0 rows: the keep-corrupted floor.
+priv fn floor_at(csv: str, col: u64) -> f64 fails { Unusable } {
+    let rows = parse(csv, 7)?
+    let total: f64 = 0.0
+    let count: f64 = 0.0
+    for r in rows {
+        if r[2].to_u64() == 0 {
+            total += r[col]
+            count += 1.0
+        }
+    }
+    if count == 0.0 { fail Unusable { why: "a log has no pass-0 floor row" } }
+    total / count
+}
+
+/// The decoding arms at one grid point, as one figure: the top panel is corrupted characters
+/// recovered per pass (`acc_corr`, mean over seeds) with the keep-corrupted floor drawn as a
+/// dashed line, the bottom is positions frozen (`locked_frac`). One series per curve, each
+/// `(name, color, dash, csv)`; `dash` is an SVG `stroke-dasharray` value, empty for a solid line.
+pub fn arms(curves: [(str, str, str, str)]) -> str fails { Unusable } {
+    let x_max = 0.0
+    let accs: Vec<Vec<Vec<f64>>> = []
+    let locks: Vec<Vec<Vec<f64>>> = []
+    let looks: Vec<str> = []
+    let colors: Vec<str> = []
+    let names: Vec<str> = []
+    let floor_v: f64 = 0.0
+    let have_floor: bool = false
+    for (name, color, dash, csv) in curves {
+        let a_rows = per_pass(csv, 4)?
+        let l_rows = per_pass(csv, 6)?
+        let last = a_rows[a_rows.len() - 1][1]
+        x_max = std.f64.max(x_max, a_rows[a_rows.len() - 1][0])
+        accs.push(a_rows)
+        locks.push(l_rows)
+        colors.push(color.clone())
+        let look = if dash.is_empty() { "class=\"line\" stroke=\"$color\"" } else { "class=\"line\" stroke=\"$color\" stroke-dasharray=\"$dash\"" }
+        looks.push(look)
+        names.push("${name} → ${std.text.fmt_f64_fixed(last, 2)}")
+        // Every arm corrupts the same line with the same seeds, so the first curve's pass-0 row
+        // is the floor for all of them.
+        if !have_floor {
+            floor_v = floor_at(csv, 4)?
+            have_floor = true
+        }
+    }
+    let s = open(668.0, "What the decoding arms buy",
+        "One corrupted line, five seeds, mean per pass. Dashed gray: the keep-corrupted floor at pass 0. Dashed strokes: the stochastic decoders; green: the character-bigram prior.")
+    let entries: Vec<(str, str, f64)> = []
+    for c in 0..curves.len() {
+        entries.push((names[c].clone(), looks[c].clone(), 76.0))
+    }
+    s.push(key(56.0, entries))
+    let a = Axes { left: 40.0, right: WIDTH - 12.0, top: 100.0, bottom: 306.0, x_max: x_max, y_min: 0.0, y_max: 1.0 }
+    s.push(text(a.left, a.top - 10.0, "", "start", "Corrupted characters recovered"))
+    s.push(a.frame(0.25, 2, 0))
+    for p in 1..=x_max.to_u64() {
+        s.push(text(a.x(p.to_f64()), a.bottom + 17.0, "", "middle", "$p"))
+    }
+    s.push(text((a.left + a.right) / 2.0, a.bottom + 34.0, "", "middle", "Refinement pass"))
+    s.push(rule(a.left, a.y(floor_v), a.right, a.y(floor_v), "stroke=\"var(--quiet)\" stroke-width=\"1.5\" stroke-dasharray=\"6 4\""))
+    s.push(text(a.right, a.y(floor_v) - 5.0, "", "end", "keep-corrupted floor"))
     for c in 0..accs.len() {
         s.push(a.path(accs[c], 1, looks[c]))
     }

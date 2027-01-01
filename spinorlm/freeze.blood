@@ -1,0 +1,47 @@
+/// The L7 freeze head: the learned ordering signal behind `spinorlm sweep --freeze-head`,
+/// and its file format. A head is a `scalpel.decision.Head` trained on decode-trajectory
+/// states by the `freeze-head` command; the sweep scores each unlocked position's entering
+/// state with it and freezes the top-q fraction by the predicted P(that position is home),
+/// replacing the model's max-softmax confidence as the ranking signal.
+namespace spinorlm.freeze
+
+const MAGIC: [u8; 8] = b"FRZHEAD1"
+
+/// Write a head: magic, the width, then mean, std, w and b as little-endian f64 bits.
+pub fn save(path: str, h: scalpel.decision.Head) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let d = h.mean.len()
+    let out = std.bytes.Bytes.with_capacity(16 + (3 * d + 1) * 8)
+    out.push_bytes(MAGIC)
+    out.push_u64_le(d)
+    for x in h.mean { out.push_u64_le(x.to_bits()) }
+    for x in h.std { out.push_u64_le(x.to_bits()) }
+    for x in h.w { out.push_u64_le(x.to_bits()) }
+    out.push_u64_le(h.b.to_bits())
+    std.sys.Fs.write(path, std.bytes.Bytes.into_vec(move out))?
+}
+
+/// Read a head back. Bad when the magic, the width or the size does not match.
+pub fn load(path: str) -> scalpel.decision.Head needs { std.sys.Fs } fails { std.sys.IoError, spinorlm.checkpoint.Bad } {
+    let bytes = std.sys.Fs.read(path)?
+    let r = std.bytes.Reader.new(bytes)
+    let magic = r.take(8) ?? fail spinorlm.checkpoint.Bad { why: "it is too short" }
+    if magic != MAGIC { fail spinorlm.checkpoint.Bad { why: "it does not start with FRZHEAD1" } }
+    let d = r.u64_le() ?? fail spinorlm.checkpoint.Bad { why: "it is too short" }
+    if d == 0 || d > 65536 { fail spinorlm.checkpoint.Bad { why: "its width makes no sense" } }
+    if r.remaining() != (3 * d + 1) * 8 { fail spinorlm.checkpoint.Bad { why: "its size does not match its width" } }
+    let mean: Vec<f64> = []
+    for _ in 0..d { mean.push(std.f64.from_bits(r.u64_le() ?? 0)) }
+    let stdv: Vec<f64> = []
+    for _ in 0..d { stdv.push(std.f64.from_bits(r.u64_le() ?? 0)) }
+    let w: Vec<f64> = []
+    for _ in 0..d { w.push(std.f64.from_bits(r.u64_le() ?? 0)) }
+    let b = std.f64.from_bits(r.u64_le() ?? 0)
+    scalpel.decision.Head { mean, std: stdv, w, b }
+}
+
+/// Score every state row with the head, in order: P(label 1) per row.
+pub fn score_all(h: scalpel.decision.Head, states: Vec<Vec<f64>>) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for i in 0..states.len() { out.push(scalpel.decision.score(h, states[i])) }
+    out
+}

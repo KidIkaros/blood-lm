@@ -16,6 +16,8 @@ pub struct TrainOptions {
     bilinear: bool
     @cli.Command(help: "Train a denoiser: corrupt inputs at random sigma, targets are the clean tokens")
     diffusion: bool
+    @cli.Command(help: "Fraction of sequences trained as autoregressive next-token instead of diffusion; 0 keeps the pure mode", default: "0.0")
+    ar_frac: f32
     @cli.Command(default: "4")
     n_head: u64
     @cli.Command(default: "128")
@@ -71,8 +73,9 @@ fn train(o: TrainOptions) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } f
     }
     let adam = spinorlm.trainer.Adam { beta1: o.beta1, beta2: o.beta2, weight_decay: o.weight_decay, grad_clip: o.grad_clip }
     let trainer = spinorlm.trainer.Trainer.new(config, move params, o.batch_size, o.share, o.dropout, o.seed)
-    if o.diffusion {
-        trainer.diffusion = true
+    if o.diffusion || o.ar_frac > 0.0 {
+        trainer.diffusion = o.diffusion
+        trainer.ar_frac = o.ar_frac
         trainer.sigma_max = 0.75
         trainer.vocab_len = corpus.vocab.len()
     }

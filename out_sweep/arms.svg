@@ -1,0 +1,241 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="plot" viewBox="-16 -14 760.0 692.0" role="img">
+<title>What the decoding arms buy</title>
+<style>
+.plot{--paper:#fff;--ink:#191919;--quiet:#666;--grid:#e6e6e6;--one:#257de0;--two:#f47230;--three:#00b894;font-family:system-ui,sans-serif}
+@media (prefers-color-scheme:dark){.plot{--paper:#191919;--ink:#efefef;--quiet:#9c9c9c;--grid:#333;--one:#338ced;--two:#e76624;--three:#00a888}}
+.plot text{font-size:11px;fill:var(--quiet)}
+.plot .title{font-size:14px;font-weight:600;fill:var(--ink)}
+.plot .value{font-weight:600;fill:var(--ink)}
+.plot .mono{font-family:ui-monospace,monospace}
+.plot .small{font-size:8.5px}
+.plot .grid{stroke:var(--grid)}
+.plot .line{fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+</style>
+<rect x="-16" y="-14" width="100%" height="100%" fill="var(--paper)"/>
+<text x="0.0" y="14.0" class="title" text-anchor="start">What the decoding arms buy</text>
+<text x="0.0" y="32.0" class="" text-anchor="start">One corrupted line, five seeds, mean per pass. Dashed gray: the keep-corrupted floor at pass 0. Dashed strokes: the stochastic decoders; green: the character-bigram prior.</text>
+<line x1="0.0" y1="52.0" x2="16.0" y2="52.0" class="line" stroke="var(--one)"/>
+<text x="22.0" y="56.0" class="" text-anchor="start">argmax → 0.16</text>
+<line x1="76.0" y1="52.0" x2="92.0" y2="52.0" class="line" stroke="var(--three)"/>
+<text x="98.0" y="56.0" class="" text-anchor="start">n-gram → 0.18</text>
+<line x1="152.0" y1="52.0" x2="168.0" y2="52.0" class="line" stroke="var(--one)" stroke-dasharray="2 4"/>
+<text x="174.0" y="56.0" class="" text-anchor="start">T=0.8 → 0.18</text>
+<line x1="228.0" y1="52.0" x2="244.0" y2="52.0" class="line" stroke="var(--one)" stroke-dasharray="7 5"/>
+<text x="250.0" y="56.0" class="" text-anchor="start">T=1.0 → 0.14</text>
+<line x1="304.0" y1="52.0" x2="320.0" y2="52.0" class="line" stroke="var(--two)" stroke-dasharray="2 4"/>
+<text x="326.0" y="56.0" class="" text-anchor="start">K=4 → 0.17</text>
+<line x1="380.0" y1="52.0" x2="396.0" y2="52.0" class="line" stroke="var(--two)"/>
+<text x="402.0" y="56.0" class="" text-anchor="start">E-gate → 0.16</text>
+<line x1="456.0" y1="52.0" x2="472.0" y2="52.0" class="line" stroke="var(--two)" stroke-dasharray="7 5"/>
+<text x="478.0" y="56.0" class="" text-anchor="start">coin → 0.16</text>
+<line x1="532.0" y1="52.0" x2="548.0" y2="52.0" class="line" stroke="var(--three)" stroke-dasharray="2 4"/>
+<text x="554.0" y="56.0" class="" text-anchor="start">mix-p1 → 0.23</text>
+<line x1="608.0" y1="52.0" x2="624.0" y2="52.0" class="line" stroke="var(--three)"/>
+<text x="630.0" y="56.0" class="" text-anchor="start">mix+l3 → 0.24</text>
+<text x="40.0" y="90.0" class="" text-anchor="start">Corrupted characters recovered</text>
+<line x1="40.0" y1="306.0" x2="716.0" y2="306.0" class="grid"/>
+<text x="33.0" y="310.0" class="" text-anchor="end">0.00</text>
+<line x1="40.0" y1="254.5" x2="716.0" y2="254.5" class="grid"/>
+<text x="33.0" y="258.5" class="" text-anchor="end">0.25</text>
+<line x1="40.0" y1="203.0" x2="716.0" y2="203.0" class="grid"/>
+<text x="33.0" y="207.0" class="" text-anchor="end">0.50</text>
+<line x1="40.0" y1="151.5" x2="716.0" y2="151.5" class="grid"/>
+<text x="33.0" y="155.5" class="" text-anchor="end">0.75</text>
+<line x1="40.0" y1="100.0" x2="716.0" y2="100.0" class="grid"/>
+<text x="33.0" y="104.0" class="" text-anchor="end">1.00</text>
+<text x="NaN" y="323.0" class="" text-anchor="middle">0</text>
+<text x="124.5" y="323.0" class="" text-anchor="middle">1</text>
+<text x="209.0" y="323.0" class="" text-anchor="middle">2</text>
+<text x="293.5" y="323.0" class="" text-anchor="middle">3</text>
+<text x="378.0" y="323.0" class="" text-anchor="middle">4</text>
+<text x="462.5" y="323.0" class="" text-anchor="middle">5</text>
+<text x="547.0" y="323.0" class="" text-anchor="middle">6</text>
+<text x="631.5" y="323.0" class="" text-anchor="middle">7</text>
+<text x="716.0" y="323.0" class="" text-anchor="middle">8</text>
+<text x="378.0" y="340.0" class="" text-anchor="middle">Refinement pass</text>
+<line x1="40.0" y1="304.0" x2="716.0" y2="304.0" stroke="var(--quiet)" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="716.0" y="299.0" class="" text-anchor="end">keep-corrupted floor</text>
+<path d="M124.5 273.0L209.0 273.0L293.5 273.0L378.0 273.0L462.5 273.0L547.0 273.0L631.5 273.0L716.0 273.0" class="line" stroke="var(--one)"/>
+<path d="M124.5 256.0L209.0 273.2L293.5 275.3L378.0 276.4L462.5 272.1L547.0 263.2L631.5 272.1L716.0 268.4" class="line" stroke="var(--three)"/>
+<path d="M124.5 269.5L209.0 269.5L293.5 269.5L378.0 269.5L462.5 269.5L547.0 269.5L631.5 269.5L716.0 269.5" class="line" stroke="var(--one)" stroke-dasharray="2 4"/>
+<path d="M124.5 279.4L209.0 277.1L293.5 277.1L378.0 277.1L462.5 277.1L547.0 277.1L631.5 277.1L716.0 277.1" class="line" stroke="var(--one)" stroke-dasharray="7 5"/>
+<path d="M124.5 277.7L209.0 272.3L293.5 272.3L378.0 270.0L462.5 270.0L547.0 270.0L631.5 270.0L716.0 270.0" class="line" stroke="var(--two)" stroke-dasharray="2 4"/>
+<path d="M124.5 273.0L209.0 273.0L293.5 273.0L378.0 273.0L462.5 273.0L547.0 273.0L631.5 273.0L716.0 273.0" class="line" stroke="var(--two)"/>
+<path d="M124.5 294.9L209.0 279.8L293.5 273.0L378.0 273.0L462.5 273.0L547.0 273.0L631.5 273.0L716.0 273.0" class="line" stroke="var(--two)" stroke-dasharray="7 5"/>
+<path d="M124.5 256.0L209.0 259.4L293.5 259.4L378.0 259.4L462.5 259.4L547.0 259.4L631.5 259.4L716.0 259.4" class="line" stroke="var(--three)" stroke-dasharray="2 4"/>
+<path d="M124.5 256.0L209.0 256.5L293.5 256.5L378.0 256.5L462.5 256.5L547.0 256.5L631.5 256.5L716.0 256.5" class="line" stroke="var(--three)"/>
+<circle cx="124.5" cy="273.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="209.0" cy="273.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="293.5" cy="273.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="378.0" cy="273.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="462.5" cy="273.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="547.0" cy="273.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="631.5" cy="273.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="716.0" cy="273.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="124.5" cy="256.0" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="209.0" cy="273.2" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="293.5" cy="275.3" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="378.0" cy="276.4" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="462.5" cy="272.1" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="547.0" cy="263.2" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="631.5" cy="272.1" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="716.0" cy="268.4" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="124.5" cy="269.5" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="209.0" cy="269.5" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="293.5" cy="269.5" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="378.0" cy="269.5" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="462.5" cy="269.5" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="547.0" cy="269.5" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="631.5" cy="269.5" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="716.0" cy="269.5" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="124.5" cy="279.4" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="209.0" cy="277.1" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="293.5" cy="277.1" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="378.0" cy="277.1" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="462.5" cy="277.1" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="547.0" cy="277.1" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="631.5" cy="277.1" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="716.0" cy="277.1" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="124.5" cy="277.7" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="209.0" cy="272.3" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="293.5" cy="272.3" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="378.0" cy="270.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="462.5" cy="270.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="547.0" cy="270.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="631.5" cy="270.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="716.0" cy="270.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="124.5" cy="273.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="209.0" cy="273.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="293.5" cy="273.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="378.0" cy="273.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="462.5" cy="273.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="547.0" cy="273.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="631.5" cy="273.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="716.0" cy="273.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="124.5" cy="294.9" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="209.0" cy="279.8" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="293.5" cy="273.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="378.0" cy="273.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="462.5" cy="273.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="547.0" cy="273.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="631.5" cy="273.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="716.0" cy="273.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="124.5" cy="256.0" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="209.0" cy="259.4" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="293.5" cy="259.4" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="378.0" cy="259.4" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="462.5" cy="259.4" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="547.0" cy="259.4" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="631.5" cy="259.4" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="716.0" cy="259.4" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="124.5" cy="256.0" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="209.0" cy="256.5" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="293.5" cy="256.5" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="378.0" cy="256.5" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="462.5" cy="256.5" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="547.0" cy="256.5" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="631.5" cy="256.5" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="716.0" cy="256.5" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+<text x="40.0" y="394.0" class="" text-anchor="start">Positions frozen (the model confirmed its own pick)</text>
+<line x1="40.0" y1="610.0" x2="716.0" y2="610.0" class="grid"/>
+<text x="33.0" y="614.0" class="" text-anchor="end">0.00</text>
+<line x1="40.0" y1="558.5" x2="716.0" y2="558.5" class="grid"/>
+<text x="33.0" y="562.5" class="" text-anchor="end">0.25</text>
+<line x1="40.0" y1="507.0" x2="716.0" y2="507.0" class="grid"/>
+<text x="33.0" y="511.0" class="" text-anchor="end">0.50</text>
+<line x1="40.0" y1="455.5" x2="716.0" y2="455.5" class="grid"/>
+<text x="33.0" y="459.5" class="" text-anchor="end">0.75</text>
+<line x1="40.0" y1="404.0" x2="716.0" y2="404.0" class="grid"/>
+<text x="33.0" y="408.0" class="" text-anchor="end">1.00</text>
+<text x="NaN" y="627.0" class="" text-anchor="middle">0</text>
+<text x="124.5" y="627.0" class="" text-anchor="middle">1</text>
+<text x="209.0" y="627.0" class="" text-anchor="middle">2</text>
+<text x="293.5" y="627.0" class="" text-anchor="middle">3</text>
+<text x="378.0" y="627.0" class="" text-anchor="middle">4</text>
+<text x="462.5" y="627.0" class="" text-anchor="middle">5</text>
+<text x="547.0" y="627.0" class="" text-anchor="middle">6</text>
+<text x="631.5" y="627.0" class="" text-anchor="middle">7</text>
+<text x="716.0" y="627.0" class="" text-anchor="middle">8</text>
+<text x="378.0" y="644.0" class="" text-anchor="middle">Refinement pass</text>
+<path d="M124.5 436.8L209.0 404.0L293.5 404.0L378.0 404.0L462.5 404.0L547.0 404.0L631.5 404.0L716.0 404.0" class="line" stroke="var(--one)"/>
+<path d="M124.5 568.8L209.0 532.1L293.5 498.0L378.0 466.4L462.5 444.6L547.0 432.3L631.5 422.0L716.0 416.2" class="line" stroke="var(--three)"/>
+<path d="M124.5 452.9L209.0 405.3L293.5 404.0L378.0 404.0L462.5 404.0L547.0 404.0L631.5 404.0L716.0 404.0" class="line" stroke="var(--one)" stroke-dasharray="2 4"/>
+<path d="M124.5 464.5L209.0 412.4L293.5 404.0L378.0 404.0L462.5 404.0L547.0 404.0L631.5 404.0L716.0 404.0" class="line" stroke="var(--one)" stroke-dasharray="7 5"/>
+<path d="M124.5 463.2L209.0 413.7L293.5 405.9L378.0 405.3L462.5 404.0L547.0 404.0L631.5 404.0L716.0 404.0" class="line" stroke="var(--two)" stroke-dasharray="2 4"/>
+<path d="M124.5 436.8L209.0 436.8L293.5 436.8L378.0 436.8L462.5 436.8L547.0 436.8L631.5 436.8L716.0 436.8" class="line" stroke="var(--two)"/>
+<path d="M124.5 577.2L209.0 470.3L293.5 436.8L378.0 417.5L462.5 404.0L547.0 404.0L631.5 404.0L716.0 404.0" class="line" stroke="var(--two)" stroke-dasharray="7 5"/>
+<path d="M124.5 568.8L209.0 430.4L293.5 405.9L378.0 404.0L462.5 404.0L547.0 404.0L631.5 404.0L716.0 404.0" class="line" stroke="var(--three)" stroke-dasharray="2 4"/>
+<path d="M124.5 465.2L209.0 420.1L293.5 407.2L378.0 404.0L462.5 404.0L547.0 404.0L631.5 404.0L716.0 404.0" class="line" stroke="var(--three)"/>
+<circle cx="124.5" cy="436.8" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="209.0" cy="404.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="293.5" cy="404.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="378.0" cy="404.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="462.5" cy="404.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="547.0" cy="404.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="631.5" cy="404.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="716.0" cy="404.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="124.5" cy="568.8" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="209.0" cy="532.1" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="293.5" cy="498.0" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="378.0" cy="466.4" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="462.5" cy="444.6" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="547.0" cy="432.3" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="631.5" cy="422.0" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="716.0" cy="416.2" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="124.5" cy="452.9" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="209.0" cy="405.3" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="293.5" cy="404.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="378.0" cy="404.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="462.5" cy="404.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="547.0" cy="404.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="631.5" cy="404.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="716.0" cy="404.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="124.5" cy="464.5" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="209.0" cy="412.4" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="293.5" cy="404.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="378.0" cy="404.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="462.5" cy="404.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="547.0" cy="404.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="631.5" cy="404.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="716.0" cy="404.0" r="3" fill="var(--one)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="124.5" cy="463.2" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="209.0" cy="413.7" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="293.5" cy="405.9" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="378.0" cy="405.3" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="462.5" cy="404.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="547.0" cy="404.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="631.5" cy="404.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="716.0" cy="404.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="124.5" cy="436.8" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="209.0" cy="436.8" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="293.5" cy="436.8" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="378.0" cy="436.8" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="462.5" cy="436.8" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="547.0" cy="436.8" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="631.5" cy="436.8" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="716.0" cy="436.8" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="124.5" cy="577.2" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="209.0" cy="470.3" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="293.5" cy="436.8" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="378.0" cy="417.5" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="462.5" cy="404.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="547.0" cy="404.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="631.5" cy="404.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="716.0" cy="404.0" r="3" fill="var(--two)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="124.5" cy="568.8" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="209.0" cy="430.4" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="293.5" cy="405.9" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="378.0" cy="404.0" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="462.5" cy="404.0" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="547.0" cy="404.0" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="631.5" cy="404.0" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="716.0" cy="404.0" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="124.5" cy="465.2" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="209.0" cy="420.1" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="293.5" cy="407.2" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="378.0" cy="404.0" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="462.5" cy="404.0" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="547.0" cy="404.0" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="631.5" cy="404.0" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+<circle cx="716.0" cy="404.0" r="3" fill="var(--three)" stroke="var(--paper)" stroke-width="1.5"/>
+</svg>

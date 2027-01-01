@@ -50,3 +50,25 @@ pub fn fill_diffusion(ids: [u8], block: u64, mut rng: std.rand.Rng, mut tape: sp
         }
     }
 }
+
+/// Joint AR + diffusion training: each sequence of the tape is, by a coin of `ar_frac`, either an
+/// autoregressive next-token window or a diffusion denoising window at a random sigma — the
+/// denoiser also learns to be a language model.
+pub fn fill_mixed(ids: [u8], block: u64, mut rng: std.rand.Rng, mut tape: spinorlm.graph.Tape, ar_frac: f32, sigma_max: f32, vocab_len: u64) {
+    for s in 0..tape.tokens.len() / block {
+        let from = rng.below(ids.len() - block)
+        if rng.unit_f32() < ar_frac {
+            for i in 0..block {
+                tape.tokens[s * block + i] = ids[from + i].to_u64()
+                tape.targets[s * block + i] = ids[from + i + 1].to_u64()
+            }
+        } else {
+            let sigma = rng.unit_f32() * sigma_max
+            for i in 0..block {
+                let clean = ids[from + i].to_u64()
+                tape.targets[s * block + i] = clean
+                tape.tokens[s * block + i] = if rng.unit_f32() < sigma { rng.below(vocab_len) } else { clean }
+            }
+        }
+    }
+}

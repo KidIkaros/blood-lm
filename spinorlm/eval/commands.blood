@@ -183,17 +183,117 @@ pub struct SweepOptions {
     renoise: f32
     @cli.Command(help: "How many independent corruption draws to average over", default: "5")
     seeds: u64
+    @cli.Command(help: "Sample the rewrite at this temperature instead of taking the argmax; 0 is greedy", default: "0.0")
+    temp: f32
+    @cli.Command(help: "Independent decoding trajectories per pass; the best-scoring one is kept", default: "1")
+    traj: u64
+    @cli.Command(help: "Accept a rewrite only when its energy drops: ce compares energies, rand flips a coin", default: "none")
+    gate: str
+    @cli.Command(help: "Pick with a character bigram from --data instead of the model; the model still scores", default: "model")
+    prior: str
+    @cli.Command(help: "The text the bigram prior counts from", default: "data/tinyshakespeare.txt")
+    data: str
+    @cli.Command(help: "Passes the bigram prior picks for; 0 keeps it for every pass", default: "0")
+    prior_passes: u64
+    @cli.Command(help: "Freeze the top-q confidence positions per pass and remask the rest; 0 freezes on agreement", default: "0.0")
+    freeze_q: f32
+    @cli.Command(help: "Re-corruption rate for positions the confidence freeze leaves unlocked", default: "0.0")
+    remask_sigma: f32
+    @cli.Command(help: "Draw the frozen fraction uniformly at random instead of by confidence; the control")
+    freeze_rand: bool
+    @cli.Command(help: "Rank the freeze by a learned head file instead of the model's confidence", default: "")
+    freeze_head: str
     @cli.Command(default: "1337")
     seed: u64
+}
+
+/// The model's cross-entropy on the clean tokens, given the state in `vals`: the mean over marked
+/// positions of lse − log p(clean), in nats.
+priv fn ce_marked(vals: [f32], marked: [bool], clean: [u8], n: u64, v: u64, mut scratch: Vec<f32>) -> f64 {
+    let total: f64 = 0.0
+    let count: u64 = 0
+    for i in 0..n {
+        if marked[i] {
+            let c = clean[i % clean.len()].to_u64()
+            let row = vals[i * v..(i + 1) * v]
+            let lse = spinorlm.kernels.softmax(row, mut scratch)
+            count += 1
+            total += (lse - row[c]).to_f64()
+        }
+    }
+    if count > 0 { total / count.to_f64() } else { 0.0 }
+}
+
+/// The sequence energy of a state: Σ over all positions of lse − log p(current token). Lower is
+/// a state the model likes better. `text` holds the tokens, read from offset `off`.
+priv fn energy(vals: [f32], text: [u64], off: u64, n: u64, v: u64, mut scratch: Vec<f32>) -> f64 {
+    let total: f64 = 0.0
+    for i in 0..n {
+        let row = vals[i * v..(i + 1) * v]
+        let lse = spinorlm.kernels.softmax(row, mut scratch)
+        total += (lse - row[text[off + i]]).to_f64()
+    }
+    total
+}
+
+/// The per-position max softmax probability of the entering state: the confidence L3 ranks by.
+/// The same softmax the stochastic decoders use, so the ordering is the model's own peak prob.
+priv fn pmax_all(vals: [f32], n: u64, v: u64, mut scratch: Vec<f32>) -> Vec<f64> {
+    let conf = Vec.filled<f64>(n, 0.0)
+    for i in 0..n {
+        let row = vals[i * v..(i + 1) * v]
+        let _ = spinorlm.kernels.softmax(row, mut scratch)
+        let m = scratch[0]
+        for j in 1..v {
+            if scratch[j] > m {
+                m = scratch[j]
+            }
+        }
+        conf[i] = m.to_f64()
+    }
+    conf
+}
+
+/// The final-residual rows of one forward, one row per position: the states the freeze head
+/// scores. `row` is the flattened `block_size * n_embd` state entering the pass, as f32;
+/// the rows are widened to f64 because the head scores in f64.
+priv fn capture_states(row: Vec<f32>, n: u64, d: u64) -> Vec<Vec<f64>> {
+    let out: Vec<Vec<f64>> = []
+    for i in 0..n {
+        let st: Vec<f64> = []
+        for j in 0..d { st.push(row[i * d + j].to_f64()) }
+        out.push(st)
+    }
+    out
 }
 
 /// The pass-count sweep: retrains nothing. Each seed corrupts the line afresh at the fixed rate,
 /// refines it, and every pass row reports the text's state after that pass: how many characters
 /// are home (`acc_all`, and `acc_corr` over corrupted positions only) and how many positions
 /// froze (`locked_frac`). `ce_corr` is the model's cross-entropy on the clean tokens given the
-/// state entering the pass. Where `locked_frac` plateaus is the fixed point; whether `acc_corr`
-/// still climbs after pass 1 is the question the sweep asks.
+/// state entering the pass. Pass 0 is the keep-corrupted floor: the corrupted text measured
+/// before any refinement — the number every decoding arm must beat. `--prior ngram` picks with a
+/// character bigram from `--data` instead of the model (the model still scores and gates);
+/// `--temp` samples the rewrite instead of taking the argmax; `--traj K` draws K independent
+/// trajectories per pass and keeps the one with the lowest cross-entropy; `--gate ce` accepts a
+/// rewrite only when its energy drops below the entering state's, `--gate rand` only on a coin
+/// flip. `--prior-passes N` limits the prior to the first N passes so the model decoder takes
+/// over (the mixture arm); `--freeze-q q --remask-sigma s` freezes the top-q confidence positions
+/// of each pass's entering state and re-corrupts the rest, replacing the agreement lock (L3);
+/// `--freeze-rand` draws that fraction uniformly instead, separating confidence ordering from
+/// simply freezing less. `--freeze-head PATH` ranks those positions by a learned head's
+/// P(home) instead, replacing the confidence ordering (the freeze-head command trains it).
+/// Where `locked_frac` plateaus is the fixed point; whether `acc_corr` still climbs after
+/// pass 1 is the question the sweep asks.
 fn sweep(o: SweepOptions) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, spinorlm.checkpoint.Bad } {
+    if o.gate != "none" && o.gate != "ce" && o.gate != "rand" {
+        std.sys.Stdio.eprintln("spinorlm: --gate must be none, ce or rand")
+        return
+    }
+    if o.prior != "model" && o.prior != "ngram" {
+        std.sys.Stdio.eprintln("spinorlm: --prior must be model or ngram")
+        return
+    }
     let model = spinorlm.checkpoint.decode(std.sys.Fs.read(o.model)?)?
     let g = spinorlm.model.build(model.config, model.params, 1, 0.0)
     let t = spinorlm.graph.Tape.new(g, model.config.block_size, o.seed)
@@ -202,7 +302,43 @@ fn sweep(o: SweepOptions) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.Io
     let clean = spinorlm.data.encode(model.vocab, o.start)
     let logits_node = g.nodes[g.nodes.len() - 1].args[0]
     let scratch = Vec.filled<f32>(v, 0.0)
+    let d = model.config.n_embd
+    let id_final = t.vals.len() - 4
+    let use_head: bool = o.freeze_head != ""
+    let head = if use_head { spinorlm.freeze.load(o.freeze_head)? } else { scalpel.decision.Head { mean: [], std: [], w: [], b: 0.0 } }
+    if use_head && t.vals[id_final].len() != n * d {
+        std.sys.Stdio.eprintln("spinorlm: --freeze-head expects states of the model's width")
+        return
+    }
     let cstr = std.text.fmt_f32_fixed(o.corrupt, 2)
+    // The character-bigram prior, counted once from the training text when asked for.
+    let ng_counts: Vec<f64> = Vec.filled<f64>(v * v, 0.0)
+    let ng_rowsum: Vec<f64> = Vec.filled<f64>(v, 0.0)
+    let ng_uni: Vec<f64> = Vec.filled<f64>(v, 0.0)
+    let ng_total: f64 = 0.0
+    if o.prior == "ngram" {
+        let corpus = spinorlm.data.Corpus.new(std.sys.Fs.read(o.data)?)
+        let ids = corpus.train
+        for i in 0..ids.len() {
+            let b = ids[i].to_u64()
+            if b < v {
+                ng_uni[b] += 1.0
+                ng_total += 1.0
+            }
+        }
+        for i in 1..ids.len() {
+            let l = ids[i - 1].to_u64()
+            let c = ids[i].to_u64()
+            if l < v && c < v {
+                ng_counts[l * v + c] += 1.0
+                ng_rowsum[l] += 1.0
+            }
+        }
+    }
+    let K: u64 = if o.traj < 1 { 1 } else { o.traj }
+    let T: f32 = if K > 1 && o.temp <= 0.0 { 1.0 } else { o.temp }
+    // Candidate forwards are only needed to choose between them or to gate.
+    let need_cand: bool = (K > 1) || (o.gate != "none")
     say("seed,corrupt,pass,acc_all,acc_corr,ce_corr,locked_frac")?
     for s in 0..o.seeds {
         let sd = o.seed + s
@@ -216,62 +352,326 @@ fn sweep(o: SweepOptions) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.Io
             tokens.push(if bad { rng.below(v) } else { c })
         }
         let locked: Vec<bool> = [false for _ in 0..n]
-        for k in 0..o.passes {
-            for i in 0..n {
-                if !locked[i] { t.tokens[i] = tokens[i] }
-            }
-            spinorlm.graph.forward(g, model.params, mut t, false)
-            let vals = t.vals[logits_node].view_of()
-            let ncorr: u64 = 0
-            let c_sum: f64 = 0.0
-            // The model's cross-entropy on the clean tokens, given the state entering this pass.
-            for i in 0..n {
-                if marked[i] {
-                    let c = clean[i % clean.len()].to_u64()
-                    let row = vals[i * v..(i + 1) * v]
-                    let lse = spinorlm.kernels.softmax(row, mut scratch)
-                    ncorr += 1
-                    c_sum += (lse - row[c]).to_f64()
+        let ncorr: u64 = 0
+        for i in 0..n { if marked[i] { ncorr += 1 } }
+        // The setup forward: measures the state entering the first pass and feeds row 0.
+        for i in 0..n { t.tokens[i] = tokens[i] }
+        spinorlm.graph.forward(g, model.params, mut t, false)
+        let vals: Vec<f32> = t.vals[logits_node].view_of().to_vec()
+        let ce_in: f64 = ce_marked(vals, marked, clean, n, v, mut scratch)
+        let e_in: f64 = if o.gate == "ce" { energy(vals, tokens, 0, n, v, mut scratch) } else { 0.0 }
+        let states: Vec<Vec<f64>> = if use_head && o.freeze_q > 0.0 { capture_states(t.vals[id_final].view_of().to_vec(), n, d) } else { [] }
+        // Row 0: the corrupted text as it stands — the floor every arm must beat.
+        let nfix: u64 = 0
+        let nfixc: u64 = 0
+        for i in 0..n {
+            let c = clean[i % clean.len()].to_u64()
+            if tokens[i] == c { nfix += 1 }
+            if marked[i] && tokens[i] == c { nfixc += 1 }
+        }
+        let acc = std.text.fmt_f64_fixed(nfix.to_f64() / n.to_f64(), 4)
+        let corrc = std.text.fmt_f64_fixed(if ncorr > 0 { nfixc.to_f64() / ncorr.to_f64() } else { 0.0 }, 4)
+        let ce = std.text.fmt_f64_fixed(ce_in, 4)
+        say("$sd,$cstr,0,$acc,$corrc,$ce,0.0000")?
+        for k in 1..=o.passes {
+            // One row of picks per trajectory, from the state entering the pass.
+            let picks: Vec<u64> = Vec.filled<u64>(K * n, 0)
+            let cand_ce: Vec<f64> = Vec.filled<f64>(K, 0.0)
+            let ok: Vec<bool> = [true for _ in 0..K]
+            let coin: bool = if o.gate == "rand" { rng.unit_f32() < 0.5 } else { true }
+            for j in 0..K {
+                let rj = std.rand.seeded(sd + 1000 + j * 77)
+                for i in 0..n {
+                    if !locked[i] {
+                        if o.prior == "ngram" && (o.prior_passes == 0 || k <= o.prior_passes) {
+                            // The bigram's context is the entering text, matching the model's.
+                            let has_left: bool = i > 0
+                            let left: u64 = if has_left { tokens[i - 1] } else { 0 }
+                            let bc: u64 = 0
+                            let bs: f64 = -1.0
+                            for c in 0..v {
+                                let sc: f64 = if has_left {
+                                    (ng_counts[left * v + c] + 1.0) / (ng_rowsum[left] + v.to_f64())
+                                } else {
+                                    (ng_uni[c] + 1.0) / (ng_total + v.to_f64())
+                                }
+                                if sc > bs {
+                                    bs = sc
+                                    bc = c
+                                }
+                            }
+                            picks[j * n + i] = bc
+                        } else if T > 0.0 {
+                            let row = vals[i * v..(i + 1) * v]
+                            let scaled = [x / T for x in row]
+                            let _ = spinorlm.kernels.softmax(scaled, mut scratch)
+                            let left = rj.unit_f32()
+                            let pick: u64 = 0
+                            while pick + 1 < v && left >= scratch[pick] {
+                                left -= scratch[pick]
+                                pick += 1
+                            }
+                            picks[j * n + i] = pick
+                        } else {
+                            let row = vals[i * v..(i + 1) * v]
+                            let bv = row[0]
+                            let pick = 0
+                            for j2 in 1..v {
+                                if row[j2] > bv {
+                                    bv = row[j2]
+                                    pick = j2
+                                }
+                            }
+                            picks[j * n + i] = pick
+                        }
+                    } else {
+                        picks[j * n + i] = tokens[i]
+                    }
+                }
+                if need_cand {
+                    for i in 0..n { t.tokens[i] = picks[j * n + i] }
+                    spinorlm.graph.forward(g, model.params, mut t, false)
+                    let vc = t.vals[logits_node].view_of()
+                    cand_ce[j] = ce_marked(vc, marked, clean, n, v, mut scratch)
+                    ok[j] = if o.gate == "ce" {
+                        energy(vc, picks, j * n, n, v, mut scratch) < e_in
+                    } else if o.gate == "rand" {
+                        coin
+                    } else {
+                        true
+                    }
                 }
             }
-            // Refine: the model's argmax rewrites the text, and a position it confirms freezes.
-            for i in 0..n {
-                if !locked[i] {
-                    let row = vals[i * v..(i + 1) * v]
-                    let bv = row[0]
-                    let pick = 0
-                    for j in 1..v {
-                        if row[j] > bv {
-                            bv = row[j]
-                            pick = j
+            // Keep the lowest-cross-entropy accepted candidate; ties go to the earlier one.
+            let have: bool = false
+            let best: u64 = 0
+            let bce: f64 = 0.0
+            if need_cand {
+                for j in 0..K {
+                    if ok[j] && (!have || cand_ce[j] < bce) {
+                        have = true
+                        best = j
+                        bce = cand_ce[j]
+                    }
+                }
+            } else {
+                have = true
+            }
+            // The chosen rewrite, then the re-corruption that escapes fixed points.
+            if have {
+                if o.freeze_q > 0.0 {
+                    // L3: rank the unlocked positions by the entering state's confidence, freeze
+                    // the top-q fraction, remask the rest. Ranks use the pre-pass locked state,
+                    // so locking mid-loop cannot distort a later position's rank.
+                    let rank = Vec.filled<u64>(n, 0)
+                    let nunlock: u64 = 0
+                    let cutoff: f64 = 0.0
+                    if !o.freeze_rand {
+                        let conf: Vec<f64> = if use_head { spinorlm.freeze.score_all(head, states) } else { pmax_all(vals, n, v, mut scratch) }
+                        for i in 0..n { if !locked[i] { nunlock += 1 } }
+                        for i in 0..n {
+                            if !locked[i] {
+                                let r: u64 = 0
+                                for j in 0..n {
+                                    if !locked[j] && j != i && conf[j] > conf[i] { r += 1 }
+                                }
+                                rank[i] = r
+                            }
+                        }
+                        cutoff = o.freeze_q.to_f64() * nunlock.to_f64()
+                    }
+                    for i in 0..n {
+                        if !locked[i] {
+                            let pick = picks[best * n + i]
+                            tokens[i] = pick
+                            locked[i] = if o.freeze_rand { rng.unit_f32() < o.freeze_q } else { rank[i].to_f64() < cutoff }
                         }
                     }
-                    locked[i] = pick == tokens[i]
-                    tokens[i] = pick
-                }
-            }
-            if o.renoise > 0.0 {
-                for i in 0..n {
-                    if !locked[i] && rng.unit_f32() < o.renoise { tokens[i] = rng.below(v) }
+                    if o.remask_sigma > 0.0 {
+                        for i in 0..n {
+                            if !locked[i] && rng.unit_f32() < o.remask_sigma { tokens[i] = rng.below(v) }
+                        }
+                    }
+                } else {
+                    for i in 0..n {
+                        if !locked[i] {
+                            let pick = picks[best * n + i]
+                            locked[i] = pick == tokens[i]
+                            tokens[i] = pick
+                        }
+                    }
+                    if o.renoise > 0.0 {
+                        for i in 0..n {
+                            if !locked[i] && rng.unit_f32() < o.renoise { tokens[i] = rng.below(v) }
+                        }
+                    }
                 }
             }
             // The state after this pass: how much of it is home, and how much froze.
-            let nfix: u64 = 0
-            let nfixc: u64 = 0
+            let nfix2: u64 = 0
+            let nfixc2: u64 = 0
             let nlock: u64 = 0
             for i in 0..n {
                 let c = clean[i % clean.len()].to_u64()
-                if tokens[i] == c { nfix += 1 }
-                if marked[i] && tokens[i] == c { nfixc += 1 }
+                if tokens[i] == c { nfix2 += 1 }
+                if marked[i] && tokens[i] == c { nfixc2 += 1 }
                 if locked[i] { nlock += 1 }
             }
-            let acc = std.text.fmt_f64_fixed(nfix.to_f64() / n.to_f64(), 4)
-            let corrc = std.text.fmt_f64_fixed(if ncorr > 0 { nfixc.to_f64() / ncorr.to_f64() } else { 0.0 }, 4)
-            let ce = std.text.fmt_f64_fixed(if ncorr > 0 { c_sum / ncorr.to_f64() } else { 0.0 }, 4)
+            let acc2 = std.text.fmt_f64_fixed(nfix2.to_f64() / n.to_f64(), 4)
+            let corrc2 = std.text.fmt_f64_fixed(if ncorr > 0 { nfixc2.to_f64() / ncorr.to_f64() } else { 0.0 }, 4)
+            let ce2 = std.text.fmt_f64_fixed(ce_in, 4)
             let lock = std.text.fmt_f64_fixed(nlock.to_f64() / n.to_f64(), 4)
-            say("$sd,$cstr,${k + 1},$acc,$corrc,$ce,$lock")?
+            say("$sd,$cstr,$k,$acc2,$corrc2,$ce2,$lock")?
+            // The setup forward for the next pass.
+            if k < o.passes {
+                for i in 0..n { t.tokens[i] = tokens[i] }
+                spinorlm.graph.forward(g, model.params, mut t, false)
+                vals = t.vals[logits_node].view_of().to_vec()
+                ce_in = ce_marked(vals, marked, clean, n, v, mut scratch)
+                e_in = if o.gate == "ce" { energy(vals, tokens, 0, n, v, mut scratch) } else { 0.0 }
+                states = if use_head && o.freeze_q > 0.0 { capture_states(t.vals[id_final].view_of().to_vec(), n, d) } else { states }
+            }
         }
     }
+}
+
+@derive(cli.Command)
+pub struct FreezeHeadOptions {
+    @cli.Command(help: "The trained denoiser", default: "out_diff/model.bin")
+    model: str
+    @cli.Command(help: "The text the calibration windows come from", default: "data/tinyshakespeare.txt")
+    data: str
+    @cli.Command(help: "Where in the encoded text the calibration windows start", default: "2048")
+    offset: u64
+    @cli.Command(help: "How many lines to capture states from", default: "384")
+    count: u64
+    @cli.Command(help: "Corruption rate each calibration line starts at", default: "0.3")
+    corrupt: f32
+    @cli.Command(help: "Simulated passes per line; each pass captures its entering state", default: "2")
+    passes: u64
+    @cli.Command(help: "Temperature of the rewrites between captured passes", default: "0.8")
+    temp: f32
+    @cli.Command(help: "Gradient steps for the head", default: "400")
+    steps: u64
+    @cli.Command(help: "Learning rate for the head", default: "0.5")
+    lr: f32
+    @cli.Command(help: "Where to write the head file", default: "out_sweep/freeze_head.bin")
+    out: str
+}
+
+/// The L7 freeze head. Captures final-residual states along simulated decode trajectories —
+/// each window corrupted at `--corrupt`, then rewritten at `--temp` between captured passes —
+/// and labels every position by whether its current token is home. Slots follow M2/M5: window
+/// index mod 4, 0,1 train / 2 calibrate / 3 holdout. The report gives the holdout AUC against
+/// the norm-threshold baseline (kill: below 0.65 or no margin) and the ECEs; the head itself is
+/// written for `spinorlm sweep --freeze-head`, which ranks the freeze with it instead of the
+/// model's confidence.
+fn freeze_head(o: FreezeHeadOptions) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, spinorlm.checkpoint.Bad } {
+    let model = spinorlm.checkpoint.decode(std.sys.Fs.read(o.model)?)?
+    let g = spinorlm.model.build(model.config, model.params, 1, 0.0)
+    let n = model.config.block_size
+    let v = model.config.vocab_size
+    let d = model.config.n_embd
+    let t = spinorlm.graph.Tape.new(g, n, 9)
+    let logits_node = g.nodes[g.nodes.len() - 1].args[0]
+    let id_final = t.vals.len() - 4
+    if t.vals[id_final].len() != n * d {
+        std.sys.Stdio.eprintln("spinorlm: the model's state width does not match its config")
+        return
+    }
+    let stream = spinorlm.data.encode(model.vocab, std.sys.Fs.read(o.data)?)
+    let wins = spinorlm.capture.windows_of(stream, o.offset, o.count, n)
+    let scratch = Vec.filled<f32>(v, 0.0)
+    let tr_s: Vec<Vec<f64>> = []
+    let tr_y: Vec<f64> = []
+    let ca_s: Vec<Vec<f64>> = []
+    let ca_y: Vec<f64> = []
+    let ho_s: Vec<Vec<f64>> = []
+    let ho_y: Vec<f64> = []
+    for w in 0..wins.len() {
+        let toks = wins[w]
+        let clean: Vec<u64> = [toks[i].to_u64() for i in 0..n]
+        let rng = std.rand.seeded(9000 + w)
+        let tokens: Vec<u64> = []
+        for i in 0..n {
+            let bad = rng.unit_f32() < o.corrupt
+            tokens.push(if bad { rng.below(v) } else { clean[i] })
+        }
+        let slot = w % 4
+        for p in 0..o.passes {
+            for i in 0..n {
+                t.tokens[i] = tokens[i]
+                t.targets[i] = tokens[i]
+            }
+            spinorlm.graph.forward(g, model.params, mut t, false)
+            let row = t.vals[id_final].view_of().to_vec()
+            for i in 0..n {
+                let y = if tokens[i] == clean[i] { 1.0 } else { 0.0 }
+                let st: Vec<f64> = [row[i * d + j].to_f64() for j in 0..d]
+                if slot == 3 {
+                    ho_s.push(st)
+                    ho_y.push(y)
+                } else if slot == 2 {
+                    ca_s.push(st)
+                    ca_y.push(y)
+                } else {
+                    tr_s.push(st)
+                    tr_y.push(y)
+                }
+            }
+            if p + 1 < o.passes {
+                let lrow = t.vals[logits_node].view_of().to_vec()
+                for i in 0..n {
+                    let rowv = lrow[i * v..(i + 1) * v]
+                    let scaled = [x / o.temp for x in rowv]
+                    let _ = spinorlm.kernels.softmax(scaled, mut scratch)
+                    let left = rng.unit_f32()
+                    let pick: u64 = 0
+                    while pick + 1 < v && left >= scratch[pick] {
+                        left -= scratch[pick]
+                        pick += 1
+                    }
+                    tokens[i] = pick
+                }
+            }
+        }
+    }
+    let h = scalpel.decision.train(tr_s, tr_y, o.steps, o.lr.to_f64())
+    let ho_ns: Vec<f64> = []
+    for i in 0..ho_s.len() { ho_ns.push(scalpel.decision.norm_score(ho_s[i])) }
+    let ho_scores = spinorlm.freeze.score_all(h, ho_s)
+    let ca_scores = spinorlm.freeze.score_all(h, ca_s)
+    let ho_pos: Vec<f64> = []
+    let ho_neg: Vec<f64> = []
+    let ho_rpos: Vec<f64> = []
+    let ho_rneg: Vec<f64> = []
+    for i in 0..ho_y.len() {
+        if ho_y[i] == 1.0 {
+            ho_pos.push(ho_scores[i])
+            ho_rpos.push(ho_ns[i])
+        } else {
+            ho_neg.push(ho_scores[i])
+            ho_rneg.push(ho_ns[i])
+        }
+    }
+    let auc = scalpel.decision.auc(ho_pos, ho_neg)
+    let nauc = scalpel.decision.auc(ho_rpos, ho_rneg)
+    let ece = scalpel.decision.ece(ho_scores, ho_y, 10)
+    let cae = scalpel.decision.ece(ca_scores, ca_y, 10)
+    let gate: str = if auc >= 0.65 && auc > nauc { "pass" } else { "FAIL" }
+    let ntr = tr_s.len()
+    let nca = ca_s.len()
+    let nho = ho_s.len()
+    let posf = std.text.fmt_f64_fixed(ho_pos.len().to_f64() / (ho_pos.len() + ho_neg.len()).to_f64(), 4)
+    let aucs = std.text.fmt_f64_fixed(auc, 4)
+    let naucs = std.text.fmt_f64_fixed(nauc, 4)
+    let eces = std.text.fmt_f64_fixed(ece, 4)
+    let caes = std.text.fmt_f64_fixed(cae, 4)
+    let outp = o.out
+    say("freeze-head: train_states=$ntr cal_states=$nca holdout_states=$nho home_frac=$posf")?
+    say("freeze-head: holdout_auc=$aucs norm_auc=$naucs holdout_ece=$eces cal_ece=$caes gate=$gate")?
+    spinorlm.freeze.save(outp, h)?
+    say("freeze-head: wrote $outp")?
 }
 
 @derive(cli.Command)
@@ -294,4 +694,38 @@ fn sweep_plot(o: SweepPlotOptions) needs { std.sys.Fs, std.sys.Stdio } fails { s
         ("R=1, 50%", "var(--two)", "7 5", r1c5),
     ]
     save(o.dir, "recovery.svg", spinorlm.plot.recovery(curves))?
+}
+
+@derive(cli.Command)
+pub struct ArmPlotOptions {
+    @cli.Command(help: "Directory holding the arm CSVs", default: "out_sweep")
+    dir: str
+}
+
+/// The decoding arms at one grid point, as a figure: greedy argmax against the character-bigram
+/// prior, temperature, best-of-K, the two energy gates, the prior→model mixture and its
+/// confidence-freeze-out composition — all on the same corrupted line, all against the
+/// keep-corrupted floor.
+fn arm_plot(o: ArmPlotOptions) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, spinorlm.plot.Unusable } {
+    let base = std.sys.Fs.read_text(std.path.join(o.dir, "r3_c03.csv"))?
+    let ng = std.sys.Fs.read_text(std.path.join(o.dir, "ngram_c03.csv"))?
+    let t08 = std.sys.Fs.read_text(std.path.join(o.dir, "r3_c03_t08.csv"))?
+    let t10 = std.sys.Fs.read_text(std.path.join(o.dir, "r3_c03_t10.csv"))?
+    let k4 = std.sys.Fs.read_text(std.path.join(o.dir, "r3_c03_k4t10.csv"))?
+    let gce = std.sys.Fs.read_text(std.path.join(o.dir, "r3_c03_gatece.csv"))?
+    let grd = std.sys.Fs.read_text(std.path.join(o.dir, "r3_c03_gaterand.csv"))?
+    let mix = std.sys.Fs.read_text(std.path.join(o.dir, "r3_c03_mix.csv"))?
+    let mixl3 = std.sys.Fs.read_text(std.path.join(o.dir, "r3_c03_mixl3.csv"))?
+    let curves: [(str, str, str, str)] = [
+        ("argmax", "var(--one)", "", base),
+        ("n-gram", "var(--three)", "", ng),
+        ("T=0.8", "var(--one)", "2 4", t08),
+        ("T=1.0", "var(--one)", "7 5", t10),
+        ("K=4", "var(--two)", "2 4", k4),
+        ("E-gate", "var(--two)", "", gce),
+        ("coin", "var(--two)", "7 5", grd),
+        ("mix-p1", "var(--three)", "2 4", mix),
+        ("mix+l3", "var(--three)", "", mixl3),
+    ]
+    save(o.dir, "arms.svg", spinorlm.plot.arms(curves))?
 }

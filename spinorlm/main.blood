@@ -20,6 +20,10 @@ pub enum App {
     Sweep { options: SweepOptions },
     @cli.Command(help: "Draw the pass sweep: recovery and freezing curves as SVG")
     SweepPlot { options: SweepPlotOptions },
+    @cli.Command(help: "Train the freeze-ordering head from decode-trajectory states; sweep --freeze-head reads it")
+    FreezeHead { options: FreezeHeadOptions },
+    @cli.Command(help: "Compare decoding arms at one grid point as SVG")
+    ArmPlot { options: ArmPlotOptions },
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
@@ -32,6 +36,8 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
             .Refine { options } => refine(options)?,
             .Sweep { options } => sweep(options)?,
             .SweepPlot { options } => sweep_plot(options)?,
+            .FreezeHead { options } => freeze_head(options)?,
+            .ArmPlot { options } => arm_plot(options)?,
         }
         0
     } catch {
