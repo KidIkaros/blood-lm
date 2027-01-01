@@ -1,0 +1,175 @@
+/// SCALPEL M4 — verification suite for Stage-1 edits.
+///
+/// Kill criterion: ANY non-bit-exact restore after rollback fails the suite.
+/// Checks, all on the real trained checkpoint:
+///   1. encode∘decode round-trip of the original checkpoint is byte-exact.
+///   2. The M3 rank-1 edit changes EXACTLY ONE param's weights (every other
+///      param stays bit-identical) — the Blood-native form of the upstream
+///      zero-grad AST audit: the edit path touches Param storage and nothing
+///      else, so no tape op, no rng draw, and no other weight can move.
+///   3. Rollback (copy the original weights back) restores the checkpoint
+///      BYTE-EXACTLY, and the rolled-back model reproduces the baseline val
+///      loss bit-for-bit.
+///   4. Reload parity: decode(encode(edited)) reproduces the edited model's
+///      val loss and margin bit-for-bit.
+/// Receipt: byte sums of original / edited / rolled-back checkpoints.
+namespace spinorlm.verify
+
+/// Overflow-free byte sum (receipt checksum; equality checks are explicit loops).
+fn byte_sum(bytes: [u8]) -> u64 {
+    let s: u64 = 0
+    for i in 0..bytes.len() { s += bytes[i].to_u64() }
+    s
+}
+
+/// Byte-exact equality.
+fn bytes_equal(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    let same = true
+    for i in 0..a.len() {
+        if a[i] != b[i] { same = false }
+    }
+    same
+}
+
+/// Val loss and 'e'-'q' margin for one parameter set over fixed windows.
+struct VE {
+    loss: f64
+    margin: f64
+}
+
+fn eval_params(m: spinorlm.checkpoint.Model, params: Vec<spinorlm.graph.Param>, val_win: Vec<Vec<u8>>, te: u64, tq: u64) -> VE {
+    let c = m.config
+    let g = spinorlm.model.build(c, params, 1, 0.0)
+    let t = spinorlm.graph.Tape.new(g, c.block_size, 5)
+    let id_logits = t.vals.len() - 2
+    let loss_sum = 0.0
+    let me = 0.0
+    let mq = 0.0
+    for w in 0..val_win.len() {
+        let toks = val_win[w]
+        for i in 0..c.block_size { t.tokens[i] = toks[i].to_u64(); t.targets[i] = toks[i].to_u64() }
+        spinorlm.graph.forward(g, params, mut t, false)
+        loss_sum = loss_sum + t.loss().to_f64()
+        let rows = t.vals[id_logits].len() / c.vocab_size
+        for r in 0..rows {
+            me = me + t.vals[id_logits][r * c.vocab_size + te].to_f64()
+            mq = mq + t.vals[id_logits][r * c.vocab_size + tq].to_f64()
+        }
+    }
+    VE { loss: loss_sum / val_win.len().to_f64(), margin: (me - mq) / val_win.len().to_f64() }
+}
+
+@timeout(ms: 300000)
+test "M4 verify suite receipt" {
+    provide { std.sys.Host } {
+        let m = spinorlm.capture.load_model("out_diff/model.bin")?
+        let raw = std.sys.Fs.read("data/tinyshakespeare.txt")?
+        let stream = spinorlm.data.encode(m.vocab, raw)
+        let B = m.config.block_size
+        let val_win = spinorlm.capture.windows_of(stream, 2048 + 96 * B, 16, B)
+        let te: u64 = 0
+        let tq: u64 = 0
+        for i in 0..m.vocab.len() {
+            if m.vocab[i] == 101 { te = i }
+            if m.vocab[i] == 113 { tq = i }
+        }
+        // 1. encode/decode round-trip of the original is byte-exact
+        let bytes0 = spinorlm.checkpoint.encode(m.config, m.vocab, m.params)
+        let m_rt = spinorlm.checkpoint.decode(bytes0)?
+        let bytes_rt = spinorlm.checkpoint.encode(m_rt.config, m_rt.vocab, m_rt.params)
+        assert bytes_equal(bytes_rt, bytes0)
+        // 2. the M3 rank-1 edit touches exactly one param, nothing else
+        let edited = spinorlm.edit.clone_params(m)
+        // null-space input direction + write direction, as in edit_tests
+        let c = m.config
+        let g = spinorlm.model.build(c, m.params, 1, 0.0)
+        let t = spinorlm.graph.Tape.new(g, B, 9)
+        let gated_ids: Vec<u64> = []
+        for j in 0..g.nodes.len() {
+            if g.nodes[j].op is .Mul { gated_ids.push(j) }
+        }
+        assert gated_ids.len() == c.loop_r * c.n_layer
+        let d_mul = g.nodes[gated_ids[0]].cols
+        let can_cap = spinorlm.capture.windows_of(stream, 2048, 16, B)
+        let act: Vec<Vec<f64>> = []
+        let rng = std.rand.seeded(77)
+        for w in 0..can_cap.len() {
+            let toks = can_cap[w]
+            for i in 0..B {
+                let clean = toks[i].to_u64()
+                let bad = rng.unit_f32() < 0.3
+                t.tokens[i] = if bad { rng.below(c.vocab_size) } else { clean }
+                t.targets[i] = clean
+            }
+            spinorlm.graph.forward(g, m.params, mut t, false)
+            for gi in 0..gated_ids.len() {
+                for r in 0..B {
+                    let row: Vec<f64> = [t.vals[gated_ids[gi]][r * d_mul + i].to_f64() for i in 0..d_mul]
+                    act.push(row)
+                }
+            }
+        }
+        let sub: Vec<Vec<f64>> = []
+        for i in 0..act.len() {
+            if i % 4 == 0 { sub.push(act[i].clone()) }
+        }
+        let can_center = scalpel.manifold.mean(sub, d_mul)
+        let flat: Vec<f64> = [0.0 for _ in 0..sub.len() * d_mul]
+        for s in 0..sub.len() {
+            for i in 0..d_mul { flat[s * d_mul + i] = sub[s][i] - can_center[i] }
+        }
+        let cov = scalpel.linalg.covariance(flat, sub.len(), d_mul)
+        let basis: Vec<f64> = [0.0 for _ in 0..8 * d_mul]
+        let cov2 = cov
+        for j in 0..8 {
+            let e = scalpel.linalg.power_iteration(cov2, d_mul, 100)
+            for i in 0..d_mul { basis[j * d_mul + i] = e.dir[i] }
+            cov2 = scalpel.linalg.deflate(cov2, e.value, e.dir, d_mul)
+        }
+        let u0 = scalpel.manifold.mean(act, d_mul)
+        let un = scalpel.manifold.residual(can_center, basis, 8, d_mul, u0)
+        let u_null = scalpel.linalg.normalized(un)
+        let te_tok = te
+        let we: Vec<f64> = [m.params[0].w[te_tok * c.n_embd + i].to_f64() for i in 0..c.n_embd]
+        let w_e = scalpel.linalg.normalized(we)
+        let cp_idx: u64 = 8
+        spinorlm.edit.apply_edit(mut edited, cp_idx, w_e, u_null, -0.3)
+        // every OTHER param must be bit-identical to the original
+        let others_ok = true
+        for pi in 0..m.params.len() {
+            if pi == cp_idx { continue }
+            if edited[pi].w.len() != m.params[pi].w.len() { others_ok = false }
+            if edited[pi].name != m.params[pi].name { others_ok = false }
+            for i in 0..m.params[pi].w.len() {
+                if edited[pi].w[i].to_bits() != m.params[pi].w[i].to_bits() { others_ok = false }
+            }
+        }
+        assert others_ok
+        // the edited param itself must differ somewhere
+        let touched: u64 = 0
+        for i in 0..m.params[cp_idx].w.len() {
+            if edited[cp_idx].w[i].to_bits() != m.params[cp_idx].w[i].to_bits() { touched += 1 }
+        }
+        assert touched >= m.params[cp_idx].w.len() / 2
+        let base = eval_params(m, m.params, val_win, te, tq)
+        // 3. reload parity BEFORE rollback: decode(encode(edited)) reproduces
+        //    the edited model bit-for-bit
+        let bytesE = spinorlm.checkpoint.encode(m.config, m.vocab, edited)
+        let mE = spinorlm.checkpoint.decode(bytesE)?
+        let ed_live = eval_params(m, edited, val_win, te, tq)
+        let ed_re = eval_params(m, mE.params, val_win, te, tq)
+        assert ed_re.loss == ed_live.loss
+        assert ed_re.margin == ed_live.margin
+        // 4. byte-exact rollback: restore original weights, re-encode, and
+        //    the rolled-back model reproduces the baseline bit-for-bit
+        for pi in 0..m.params.len() {
+            for i in 0..m.params[pi].w.len() { edited[pi].w[i] = m.params[pi].w[i] }
+        }
+        let bytesR = spinorlm.checkpoint.encode(m.config, m.vocab, edited)
+        assert bytes_equal(bytesR, bytes0)
+        let rolled = eval_params(m, edited, val_win, te, tq)
+        assert rolled.loss == base.loss
+        assert rolled.margin == base.margin
+    }
+}
