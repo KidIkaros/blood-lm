@@ -1,0 +1,4 @@
+namespace conjugacy
+
+/// SCALPEL X1: conjugacy toy-harness verification (see conjugacy_tests.blood).
+pub fn main() -> u8 { 0 }

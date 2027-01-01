@@ -1,3 +1,5 @@
+namespace scalpel
+
 /// SCALPEL: weight-space surgery primitives (library). See linalg.blood and
 /// manifold.blood; the substrate-side capture adapter lives in spinorlm.
 pub fn main() -> u8 { 0 }
