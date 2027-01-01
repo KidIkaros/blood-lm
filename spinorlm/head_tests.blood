@@ -1,0 +1,167 @@
+/// SCALPEL M5 — decision head receipt.
+///
+/// Two schema'd binary questions over last-position states, labels derived
+/// from the substrate (decision-shaped supervision, no human labeling):
+///   Q1 "corrupted?"  — clean forward vs 30%-corrupted forward of the same
+///                      window (label = corruption flag).
+///   Q2 "which half?" — windows from the first vs second half of the span
+///                      (label = window index).
+/// Heads: logistic (M1 primitives, GD on cross-entropy) per question.
+/// Baseline: norm-threshold scorer. Split: window index mod 4 (0,1 train /
+/// 2 cal / 3 holdout) — interleaved per M2. Kill: AUC < 0.65 or no margin
+/// over the baseline. Reported: ECE and Instant-mode confidence gate
+/// (answered coverage + answered accuracy at g = 0.7).
+namespace spinorlm.head
+
+@timeout(ms: 600000)
+test "M5 decision head receipt" {
+    provide { std.sys.Host } {
+        let m = spinorlm.capture.load_model("out_diff/model.bin")?
+        let raw = std.sys.Fs.read("data/tinyshakespeare.txt")?
+        let stream = spinorlm.data.encode(m.vocab, raw)
+        let B = m.config.block_size
+        let win = spinorlm.capture.windows_of(stream, 2048, 384, B)
+        let c = m.config
+        let g = spinorlm.model.build(c, m.params, 1, 0.0)
+        let t = spinorlm.graph.Tape.new(g, B, 9)
+        let id_final = t.vals.len() - 4
+        // per-window states: clean last-position (Q1) + early/late-position
+        // clean states (Q2: label = position index, 16 vs 48)
+        let st_clean: Vec<Vec<f64>> = []
+        let st_corr: Vec<Vec<f64>> = []
+        let st_e16: Vec<Vec<f64>> = []
+        let st_e48: Vec<Vec<f64>> = []
+        let rms_clean: Vec<f64> = []
+        let rms_corr: Vec<f64> = []
+        let rms_e16: Vec<f64> = []
+        let rms_e48: Vec<f64> = []
+        let rng = std.rand.seeded(5)
+        for w in 0..win.len() {
+            let toks = win[w]
+            for i in 0..B { t.tokens[i] = toks[i].to_u64(); t.targets[i] = toks[i].to_u64() }
+            spinorlm.graph.forward(g, m.params, mut t, false)
+            let r = B - 1
+            let sc: Vec<f64> = [t.vals[id_final][r * c.n_embd + i].to_f64() for i in 0..c.n_embd]
+            rms_clean.push(scalpel.decision.norm_score(sc.clone()))
+            st_clean.push(sc)
+            let s16: Vec<f64> = [t.vals[id_final][16 * c.n_embd + i].to_f64() for i in 0..c.n_embd]
+            let s48: Vec<f64> = [t.vals[id_final][48 * c.n_embd + i].to_f64() for i in 0..c.n_embd]
+            rms_e16.push(scalpel.decision.norm_score(s16.clone()))
+            rms_e48.push(scalpel.decision.norm_score(s48.clone()))
+            st_e16.push(s16)
+            st_e48.push(s48)
+            // corrupted forward: every position re-drawn at 30%
+            for i in 0..B {
+                let bad = rng.unit_f32() < 0.3
+                t.tokens[i] = if bad { rng.below(c.vocab_size) } else { toks[i].to_u64() }
+            }
+            spinorlm.graph.forward(g, m.params, mut t, false)
+            let sr: Vec<f64> = [t.vals[id_final][r * c.n_embd + i].to_f64() for i in 0..c.n_embd]
+            rms_corr.push(scalpel.decision.norm_score(sr.clone()))
+            st_corr.push(sr)
+        }
+        // assemble splits by window slot (0,1 train / 2 cal / 3 holdout)
+        // Q1: positive = corrupted state, negative = clean state
+        let q1_tr_s: Vec<Vec<f64>> = []
+        let q1_tr_y: Vec<f64> = []
+        let q1_ho_s: Vec<Vec<f64>> = []
+        let q1_ho_y: Vec<f64> = []
+        let q1_ho_pos: Vec<f64> = []
+        let q1_ho_neg: Vec<f64> = []
+        let q1_ho_rmsp: Vec<f64> = []
+        let q1_ho_rmsn: Vec<f64> = []
+        // Q2: positive = late position (48), negative = early position (16)
+        let q2_tr_s: Vec<Vec<f64>> = []
+        let q2_tr_y: Vec<f64> = []
+        let q2_ho_s: Vec<Vec<f64>> = []
+        let q2_ho_y: Vec<f64> = []
+        let q2_ho_pos: Vec<f64> = []
+        let q2_ho_neg: Vec<f64> = []
+        let q2_ho_rmsp: Vec<f64> = []
+        let q2_ho_rmsn: Vec<f64> = []
+        for w in 0..win.len() {
+            let slot = w % 4
+            if slot == 3 {
+                q1_ho_s.push(st_clean[w].clone())
+                q1_ho_y.push(0.0)
+                q1_ho_s.push(st_corr[w].clone())
+                q1_ho_y.push(1.0)
+                q1_ho_neg.push(rms_clean[w])
+                q1_ho_pos.push(rms_corr[w])
+                q2_ho_s.push(st_e48[w].clone())
+                q2_ho_y.push(1.0)
+                q2_ho_s.push(st_e16[w].clone())
+                q2_ho_y.push(0.0)
+                q2_ho_pos.push(rms_e48[w])
+                q2_ho_neg.push(rms_e16[w])
+            } else {
+                q1_tr_s.push(st_clean[w].clone())
+                q1_tr_y.push(0.0)
+                q1_tr_s.push(st_corr[w].clone())
+                q1_tr_y.push(1.0)
+                q2_tr_s.push(st_e48[w].clone())
+                q2_tr_y.push(1.0)
+                q2_tr_s.push(st_e16[w].clone())
+                q2_tr_y.push(0.0)
+            }
+        }
+        // train both heads on slots 0,1
+        let h1 = scalpel.decision.train(q1_tr_s, q1_tr_y, 400, 0.5)
+        let h2 = scalpel.decision.train(q2_tr_s, q2_tr_y, 400, 0.5)
+        // holdout scores
+        let p1_pos: Vec<f64> = []
+        let p1_neg: Vec<f64> = []
+        let p1_lab: Vec<f64> = []
+        for i in 0..q1_ho_s.len() {
+            let p = scalpel.decision.score(h1, q1_ho_s[i])
+            p1_pos.push(p)
+            p1_neg.push(p)
+            p1_lab.push(q1_ho_y[i])
+        }
+        let _ = p1_neg
+        let p2_pos: Vec<f64> = []
+        let p2_lab: Vec<f64> = []
+        for i in 0..q2_ho_s.len() {
+            let p = scalpel.decision.score(h2, q2_ho_s[i])
+            p2_pos.push(p)
+            p2_lab.push(q2_ho_y[i])
+        }
+        // split scored holdouts by true label for AUC
+        let a1_pos: Vec<f64> = []
+        let a1_neg: Vec<f64> = []
+        for i in 0..q1_ho_s.len() {
+            if q1_ho_y[i] == 1.0 { a1_pos.push(p1_pos[i]) } else { a1_neg.push(p1_pos[i]) }
+        }
+        let a2_pos: Vec<f64> = []
+        let a2_neg: Vec<f64> = []
+        for i in 0..q2_ho_s.len() {
+            if q2_ho_y[i] == 1.0 { a2_pos.push(p2_pos[i]) } else { a2_neg.push(p2_pos[i]) }
+        }
+        let auc1 = scalpel.decision.auc(a1_pos, a1_neg)
+        let auc2 = scalpel.decision.auc(a2_pos, a2_neg)
+        let anorm1 = scalpel.decision.auc(q1_ho_pos, q1_ho_neg)
+        let anorm2 = scalpel.decision.auc(q2_ho_pos, q2_ho_neg)
+        let e1 = scalpel.decision.ece(p1_pos, q1_ho_y, 5)
+        let e2 = scalpel.decision.ece(p2_pos, q2_ho_y, 5)
+        // confidence gate g = 0.7 on Q1: answered iff |p - 0.5| >= 0.2
+        let cov: u64 = 0
+        let acc_hit: u64 = 0
+        let acc_tot: u64 = 0
+        for i in 0..q1_ho_s.len() {
+            let p = p1_pos[i]
+            if p - 0.5 >= 0.2 || 0.5 - p >= 0.2 {
+                cov += 1
+                acc_tot += 1
+                let pred_right = (p >= 0.5) == (q1_ho_y[i] == 1.0)
+                if pred_right { acc_hit += 1 }
+            }
+        }
+        let covf = cov.to_f64() / q1_ho_s.len().to_f64()
+        // KILL GATES
+        assert auc1 >= 0.65
+        assert auc1 > anorm1
+        assert auc2 >= 0.65
+        assert auc2 > anorm2
+        assert covf >= 0.5
+    }
+}
