@@ -28,6 +28,7 @@ pub fn Param.new(name: str, rows: u64, cols: u64, move w: Vec<f32>) -> Param {
 pub enum Ids {
     Tokens
     Positions
+    Mask
 }
 
 @derive(Copy)
@@ -167,6 +168,8 @@ pub struct Tape {
     saved: Vec<Vec<f32>>
     pub tokens: Vec<u64>
     pub targets: Vec<u64>
+    /// L4 conditioning: 1 marks a position the denoiser must rewrite, 0 marks clean context.
+    pub mask: Vec<u64>
     pub rng: std.rand.Rng
     scratch: spinorlm.kernels.Scratch
 }
@@ -174,7 +177,7 @@ pub struct Tape {
 pub fn Tape.new(g: Graph, rows: u64, seed: u64) -> Tape {
     let t = Tape {
         vals: [], grads: [], saved: [],
-        tokens: Vec.filled<u64>(rows, 0), targets: Vec.filled<u64>(rows, 0),
+        tokens: Vec.filled<u64>(rows, 0), targets: Vec.filled<u64>(rows, 0), mask: Vec.filled<u64>(rows, 0),
         rng: std.rand.seeded(seed), scratch: spinorlm.kernels.Scratch.new(),
     }
     for node in g.nodes {
@@ -220,7 +223,7 @@ pub fn forward(g: Graph, params: [Param], mut t: Tape, training: bool) {
             .Param => {},
             .Embed(ids) => {
                 for i in 0..node.rows {
-                    let from = row_id(ids, t.tokens, g.context, i) * n
+                    let from = row_id(ids, t.tokens, t.mask, g.context, i) * n
                     let _ = std.slice.copy_from(mut y.slice_mut(i * n, (i + 1) * n), a[from..from + n])
                 }
             },
@@ -331,7 +334,7 @@ priv fn vjp(g: Graph, params: [Param], mut t: Tape, node: Node, id: u64, dy: [f3
         .Param => {},
         .Embed(ids) => {
             for i in 0..m {
-                let to = row_id(ids, t.tokens, g.context, i) * n
+                let to = row_id(ids, t.tokens, t.mask, g.context, i) * n
                 spinorlm.kernels.add_to(mut t.grads[x].slice_mut(to, to + n), dy[i * n..(i + 1) * n])
             }
         },
@@ -409,9 +412,10 @@ priv fn vjp(g: Graph, params: [Param], mut t: Tape, node: Node, id: u64, dy: [f3
 }
 
 /// The table row that output row `i` of an [[Op.Embed]] copies.
-priv fn row_id(ids: Ids, tokens: [u64], context: u64, i: u64) -> u64 {
+priv fn row_id(ids: Ids, tokens: [u64], mask: [u64], context: u64, i: u64) -> u64 {
     match ids {
         .Tokens => tokens[i],
         .Positions => i % context,
+        .Mask => mask[i],
     }
 }

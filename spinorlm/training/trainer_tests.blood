@@ -1,6 +1,6 @@
 namespace spinorlm.trainer
 
-const TINY: spinorlm.model.Config = spinorlm.model.Config { n_layer: 1, loop_r: 1, bilinear: false, n_head: 2, n_embd: 16, block_size: 8, vocab_size: 4 }
+const TINY: spinorlm.model.Config = spinorlm.model.Config { n_layer: 1, loop_r: 1, bilinear: false, n_head: 2, n_embd: 16, block_size: 8, vocab_size: 4, mask_cond: false }
 const ADAM: Adam = Adam { beta1: 0.9, beta2: 0.99, weight_decay: 0.0, grad_clip: 1.0 }
 
 test "the schedule warms up, peaks and decays to the minimum" {

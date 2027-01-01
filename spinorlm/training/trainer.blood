@@ -41,6 +41,8 @@ pub struct Trainer {
     /// Joint mode: this fraction of the sequences trains as autoregressive next-token instead of
     /// diffusion; 0 keeps the pure mode.
     pub ar_frac: f32
+    /// Heavy-mask schedule: the diffusion sigma draws Beta(3,1)-skewed instead of uniform (L5).
+    pub heavy_mask: bool
 }
 
 /// `batch` sequences per step, `share` of them on each tape.
@@ -48,16 +50,16 @@ pub fn Trainer.new(c: spinorlm.model.Config, move params: Vec<spinorlm.graph.Par
     assert share > 0 && batch % share == 0
     let graph = spinorlm.model.build(c, params, share, dropout)
     let tapes = [spinorlm.graph.Tape.new(graph, share * c.block_size, seed + i) for i in 0..batch / share]
-    Trainer { block_size: c.block_size, params, graph, tapes, steps: 0, diffusion: false, sigma_max: 0.75, vocab_len: 0, ar_frac: 0.0 }
+    Trainer { block_size: c.block_size, params, graph, tapes, steps: 0, diffusion: false, sigma_max: 0.75, vocab_len: 0, ar_frac: 0.0, heavy_mask: false }
 }
 
 /// Draws a batch from `ids` and evaluates it on every tape. Answers the mean loss.
 priv fn Trainer.run(mut t: Trainer, ids: [u8], mut rng: std.rand.Rng, training: bool) -> f32 needs { std.tasks.Tasks } {
     for tape in mut t.tapes {
         if t.ar_frac > 0.0 {
-            spinorlm.data.fill_mixed(ids, t.block_size, mut rng, mut tape, t.ar_frac, t.sigma_max, t.vocab_len)
+            spinorlm.data.fill_mixed(ids, t.block_size, mut rng, mut tape, t.ar_frac, t.sigma_max, t.vocab_len, t.heavy_mask)
         } else if t.diffusion {
-            let sigma = rng.unit_f32() * t.sigma_max
+            let sigma = spinorlm.data.draw_sigma(mut rng, t.sigma_max, t.heavy_mask)
             spinorlm.data.fill_diffusion(ids, t.block_size, mut rng, mut tape, sigma, t.vocab_len)
         } else {
             spinorlm.data.fill(ids, t.block_size, mut rng, mut tape)

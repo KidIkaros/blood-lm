@@ -1,6 +1,6 @@
 namespace spinorlm.words
 
-const TINY: spinorlm.model.Config = spinorlm.model.Config { n_layer: 1, loop_r: 1, bilinear: false, n_head: 2, n_embd: 8, block_size: 8, vocab_size: 5 }
+const TINY: spinorlm.model.Config = spinorlm.model.Config { n_layer: 1, loop_r: 1, bilinear: false, n_head: 2, n_embd: 8, block_size: 8, vocab_size: 5, mask_cond: false }
 
 test "every token gets the loss of a window that ends at or after it, whatever the text's length" {
     let m = spinorlm.checkpoint.Model { config: TINY, vocab: b"abcde", params: spinorlm.model.init(TINY, 3) }

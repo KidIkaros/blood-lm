@@ -127,9 +127,12 @@ fn refine(o: RefineOptions) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.
     let v = model.config.vocab_size
     let clean = spinorlm.data.encode(model.vocab, o.start)
     let tokens: Vec<u64> = []
+    let marked: Vec<bool> = []
     for i in 0..n {
         let c = clean[i % clean.len()].to_u64()
-        tokens.push(if rng.unit_f32() < o.corrupt { rng.below(v) } else { c })
+        let bad = rng.unit_f32() < o.corrupt
+        marked.push(bad)
+        tokens.push(if bad { rng.below(v) } else { c })
     }
     let logits_node = g.nodes[g.nodes.len() - 1].args[0]
     let locked: Vec<bool> = [false for _ in 0..n]
@@ -139,6 +142,9 @@ fn refine(o: RefineOptions) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.
     for k in 0..o.passes {
         for i in 0..n {
             if !locked[i] { t.tokens[i] = tokens[i] }
+            // L4 conditioning: pass 0 marks the corrupted positions; later passes mark the
+            // positions still open for rewrite.
+            t.mask[i] = if k == 0 { if marked[i] { 1 } else { 0 } } else { if !locked[i] { 1 } else { 0 } }
         }
         spinorlm.graph.forward(g, model.params, mut t, false)
         let vals = t.vals[logits_node].view_of()
@@ -356,6 +362,7 @@ fn sweep(o: SweepOptions) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.Io
         for i in 0..n { if marked[i] { ncorr += 1 } }
         // The setup forward: measures the state entering the first pass and feeds row 0.
         for i in 0..n { t.tokens[i] = tokens[i] }
+        for i in 0..n { t.mask[i] = if marked[i] { 1 } else { 0 } }
         spinorlm.graph.forward(g, model.params, mut t, false)
         let vals: Vec<f32> = t.vals[logits_node].view_of().to_vec()
         let ce_in: f64 = ce_marked(vals, marked, clean, n, v, mut scratch)
@@ -430,6 +437,7 @@ fn sweep(o: SweepOptions) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.Io
                 }
                 if need_cand {
                     for i in 0..n { t.tokens[i] = picks[j * n + i] }
+                    for i in 0..n { t.mask[i] = if !locked[i] { 1 } else { 0 } }
                     spinorlm.graph.forward(g, model.params, mut t, false)
                     let vc = t.vals[logits_node].view_of()
                     cand_ce[j] = ce_marked(vc, marked, clean, n, v, mut scratch)
@@ -525,6 +533,7 @@ fn sweep(o: SweepOptions) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.Io
             // The setup forward for the next pass.
             if k < o.passes {
                 for i in 0..n { t.tokens[i] = tokens[i] }
+                for i in 0..n { t.mask[i] = if !locked[i] { 1 } else { 0 } }
                 spinorlm.graph.forward(g, model.params, mut t, false)
                 vals = t.vals[logits_node].view_of().to_vec()
                 ce_in = ce_marked(vals, marked, clean, n, v, mut scratch)
@@ -596,6 +605,9 @@ fn freeze_head(o: FreezeHeadOptions) needs { std.sys.Fs, std.sys.Stdio } fails {
         for i in 0..n {
             let bad = rng.unit_f32() < o.corrupt
             tokens.push(if bad { rng.below(v) } else { clean[i] })
+            // L4 conditioning: the corruption indicator, held for the whole trajectory — capture
+            // rewrites every position each pass, so the working set does not shrink here.
+            t.mask[i] = if bad { 1 } else { 0 }
         }
         let slot = w % 4
         for p in 0..o.passes {

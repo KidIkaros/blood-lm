@@ -1,6 +1,6 @@
 namespace spinorlm.model
 
-const TINY: Config = Config { n_layer: 2, loop_r: 1, bilinear: false, n_head: 2, n_embd: 8, block_size: 5, vocab_size: 7 }
+const TINY: Config = Config { n_layer: 2, loop_r: 1, bilinear: false, n_head: 2, n_embd: 8, block_size: 5, vocab_size: 7, mask_cond: false }
 
 priv fn loaded_tape(g: spinorlm.graph.Graph, seqs: u64) -> spinorlm.graph.Tape {
     let rows = seqs * TINY.block_size
@@ -13,7 +13,7 @@ priv fn loaded_tape(g: spinorlm.graph.Graph, seqs: u64) -> spinorlm.graph.Tape {
 }
 
 test "a fresh model has nanoGPT's parameter count and guesses uniformly" {
-    let c = Config { n_layer: 4, loop_r: 1, bilinear: false, n_head: 4, n_embd: 128, block_size: 64, vocab_size: 65 }
+    let c = Config { n_layer: 4, loop_r: 1, bilinear: false, n_head: 4, n_embd: 128, block_size: 64, vocab_size: 65, mask_cond: false }
     assert count(init(c, 1)) == 804096
     let ps = init(TINY, 1)
     let g = build(TINY, ps, 2, 0.0)

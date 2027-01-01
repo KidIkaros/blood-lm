@@ -1,6 +1,6 @@
 namespace spinorlm.checkpoint
 
-const TINY: spinorlm.model.Config = spinorlm.model.Config { n_layer: 1, loop_r: 1, bilinear: false, n_head: 2, n_embd: 8, block_size: 6, vocab_size: 3 }
+const TINY: spinorlm.model.Config = spinorlm.model.Config { n_layer: 1, loop_r: 1, bilinear: false, n_head: 2, n_embd: 8, block_size: 6, vocab_size: 3, mask_cond: false }
 
 priv fn refused(bytes: [u8]) -> bool {
     try {

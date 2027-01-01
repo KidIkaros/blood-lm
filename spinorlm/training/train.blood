@@ -18,6 +18,10 @@ pub struct TrainOptions {
     diffusion: bool
     @cli.Command(help: "Fraction of sequences trained as autoregressive next-token instead of diffusion; 0 keeps the pure mode", default: "0.0")
     ar_frac: f32
+    @cli.Command(help: "Heavy-mask schedule (L5): diffusion sigma draws Beta(3,1)-skewed instead of uniform")
+    heavy_mask: bool
+    @cli.Command(help: "Mask conditioning (L4): a learned channel marks which positions are corrupted")
+    mask_cond: bool
     @cli.Command(default: "4")
     n_head: u64
     @cli.Command(default: "128")
@@ -62,7 +66,7 @@ fn train(o: TrainOptions) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } f
     let corpus = spinorlm.data.Corpus.new(std.sys.Fs.read(o.data)?)
     std.sys.Fs.make_dir_all(o.out_dir)?
     let config = spinorlm.model.Config {
-        n_layer: o.n_layer, loop_r: o.loop_r, bilinear: o.bilinear, n_head: o.n_head, n_embd: o.n_embd, block_size: o.block_size, vocab_size: corpus.vocab.len(),
+        n_layer: o.n_layer, loop_r: o.loop_r, bilinear: o.bilinear, n_head: o.n_head, n_embd: o.n_embd, block_size: o.block_size, vocab_size: corpus.vocab.len(), mask_cond: o.mask_cond,
     }
     let params = spinorlm.model.init(config, o.seed)
     say("${corpus.train.len()} training and ${corpus.val.len()} validation tokens, ${corpus.vocab.len()} distinct")?
@@ -76,6 +80,7 @@ fn train(o: TrainOptions) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } f
     if o.diffusion || o.ar_frac > 0.0 {
         trainer.diffusion = o.diffusion
         trainer.ar_frac = o.ar_frac
+        trainer.heavy_mask = o.heavy_mask
         trainer.sigma_max = 0.75
         trainer.vocab_len = corpus.vocab.len()
     }

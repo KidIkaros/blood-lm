@@ -11,6 +11,8 @@ pub struct Config {
     pub n_embd: u64
     pub block_size: u64
     pub vocab_size: u64
+    /// L4: add the learned corruption-mask channel (wme) to the input embedding.
+    pub mask_cond: bool
 }
 
 // Where each matrix sits in the list `init` returns.
@@ -46,6 +48,9 @@ pub fn init(c: Config, seed: u64) -> Vec<spinorlm.graph.Param> {
         ps.push(normal("h.$l.mlp.c_proj", 4 * d, d, small, mut rng))
     }
     ps.push(gain("ln_f", d))
+    // Last, so FIRST_BLOCK and every block index stay put for older checkpoints; the checkpoint
+    // infers this param's presence from the file size, not from a header field.
+    if c.mask_cond { ps.push(normal("wme", 2, d, 0.02, mut rng)) }
     ps
 }
 
@@ -70,7 +75,13 @@ pub fn build(c: Config, params: [spinorlm.graph.Param], seqs: u64, dropout: f32)
     let rows = seqs * c.block_size
     let tokens = g.embed(WTE, .Tokens, rows)
     let positions = g.embed(WPE, .Positions, rows)
-    let sum = g.add(tokens, positions)
+    let sum = if c.mask_cond {
+        // wme sits after ln_f in `init`: FIRST_BLOCK + n_layer * stride + 1.
+        let wme = FIRST_BLOCK + c.n_layer * block_stride(c) + 1
+        g.add(g.add(tokens, positions), g.embed(wme, .Mask, rows))
+    } else {
+        g.add(tokens, positions)
+    }
     let x = g.dropout(sum, dropout)
     let stride = block_stride(c)
     let loops = if c.loop_r < 1 { 1 } else { c.loop_r }

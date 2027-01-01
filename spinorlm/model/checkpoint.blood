@@ -31,7 +31,7 @@ pub fn decode(bytes: [u8]) -> Model fails { Bad } {
     if magic != MAGIC { fail Bad { why: "it does not start with SPINLM01" } }
     let shape: Vec<u64> = []
     for _ in 0..7 { shape.push(r.u64_le() ?? fail Bad { why: "it is too short" }) }
-    let config = spinorlm.model.Config { n_layer: shape[0], loop_r: shape[1], bilinear: shape[2] == 2, n_head: shape[3], n_embd: shape[4], block_size: shape[5], vocab_size: shape[6] }
+    let config = spinorlm.model.Config { n_layer: shape[0], loop_r: shape[1], bilinear: shape[2] == 2, n_head: shape[3], n_embd: shape[4], block_size: shape[5], vocab_size: shape[6], mask_cond: false }
     // Bounds first, so a damaged file cannot ask for a huge model.
     for x in shape {
         if x == 0 || x > 65536 { fail Bad { why: "its shape makes no sense" } }
@@ -40,7 +40,10 @@ pub fn decode(bytes: [u8]) -> Model fails { Bad } {
     let vocab = std.slice.to_vec(r.take(config.vocab_size) ?? fail Bad { why: "it is too short" })
     let d = config.n_embd
     let weights = (config.vocab_size + config.block_size + 1) * d + config.n_layer * ((if config.bilinear { 16 } else { 12 }) * d * d + 2 * d)
-    if r.remaining() != weights * 4 { fail Bad { why: "its size does not match its shape" } }
+    // The L4 mask format appends one 2 x n_embd embedding; the file size is the only signal, so
+    // older SPINLM01 files keep loading because they match the base size instead.
+    config.mask_cond = r.remaining() == (weights + 2 * d) * 4
+    if r.remaining() != (weights + if config.mask_cond { 2 * d } else { 0 }) * 4 { fail Bad { why: "its size does not match its shape" } }
     let params = spinorlm.model.init(config, 0)
     for p in mut params {
         for x in mut p.w { x = std.f32.from_bits(r.u32_le() ?? 0) }
