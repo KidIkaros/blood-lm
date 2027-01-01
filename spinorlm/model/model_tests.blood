@@ -1,6 +1,6 @@
 namespace spinorlm.model
 
-const TINY: Config = Config { n_layer: 2, loop_r: 1, bilinear: false, n_head: 2, n_embd: 8, block_size: 5, vocab_size: 7, mask_cond: false }
+const TINY: Config = Config { n_layer: 2, loop_r: 1, bilinear: false, n_head: 2, n_embd: 8, block_size: 5, vocab_size: 7, mask_cond: false, deep_sup: false, energy_head: false }
 
 priv fn loaded_tape(g: spinorlm.graph.Graph, seqs: u64) -> spinorlm.graph.Tape {
     let rows = seqs * TINY.block_size
@@ -13,7 +13,7 @@ priv fn loaded_tape(g: spinorlm.graph.Graph, seqs: u64) -> spinorlm.graph.Tape {
 }
 
 test "a fresh model has nanoGPT's parameter count and guesses uniformly" {
-    let c = Config { n_layer: 4, loop_r: 1, bilinear: false, n_head: 4, n_embd: 128, block_size: 64, vocab_size: 65, mask_cond: false }
+    let c = Config { n_layer: 4, loop_r: 1, bilinear: false, n_head: 4, n_embd: 128, block_size: 64, vocab_size: 65, mask_cond: false, deep_sup: false, energy_head: false }
     assert count(init(c, 1)) == 804096
     let ps = init(TINY, 1)
     let g = build(TINY, ps, 2, 0.0)
@@ -51,7 +51,7 @@ test "the whole model's gradient predicts how the loss moves along it" {
 test "a token cannot affect the logits before it, or another sequence's" {
     let ps = init(TINY, 1)
     let g = build(TINY, ps, 2, 0.0)
-    let logits = g.nodes[g.nodes.len() - 1].args[0]
+    let logits = g.readout
     let t = loaded_tape(g, 2)
     spinorlm.graph.forward(g, ps, mut t, false)
     let before = t.vals[logits].clone()
@@ -62,4 +62,25 @@ test "a token cannot affect the logits before it, or another sequence's" {
         let same = before.view_of()[row * 7..(row + 1) * 7] == after.view_of()[row * 7..(row + 1) * 7]
         assert same == (row != 3 && row != 4)
     }
+}
+test "deep supervision and the energy head label the graph and train together" {
+    let c = Config { n_layer: 1, loop_r: 3, bilinear: true, n_head: 2, n_embd: 8, block_size: 5, vocab_size: 7, mask_cond: false, deep_sup: true, energy_head: true }
+    let ps = init(c, 5)
+    let g = build(c, ps, 1, 0.0)
+    // Every consumer-facing node is labelled, so eval never infers it from node order.
+    assert g.readout > 0 && g.final_state > 0 && g.head > 0 && g.ce > 0
+    // The stacked CE supervises every loop pass: one row block per pass over the same targets.
+    let stacked = g.nodes[g.ce].args[0]
+    assert g.rows(stacked) == 15
+    // The head is the only extra parameter, and it receives a gradient.
+    let plain = Config { n_layer: 1, loop_r: 3, bilinear: true, n_head: 2, n_embd: 8, block_size: 5, vocab_size: 7, mask_cond: false, deep_sup: true, energy_head: false }
+    assert count(ps) == count(init(plain, 5)) + c.n_embd
+    let t = loaded_tape(g, 1)
+    spinorlm.graph.forward(g, ps, mut t, true)
+    spinorlm.graph.backward(g, ps, mut t, 1.0)
+    let we_g: view Vec<f32> = t.grads[ps.len() - 1]
+    let mag: f64 = 0.0
+    for x in we_g.view_of() { mag += x.to_f64().abs() }
+    assert mag > 0.0
+    assert t.loss() > 0.0 && t.loss() < 100.0
 }

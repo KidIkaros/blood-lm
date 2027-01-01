@@ -5,7 +5,7 @@
 /// needs no graph changes: build with `seqs = 1`, run
 /// `forward(.., training = false)`, and read two node ids —
 ///   post-embed residual: `params.len() + 3`   (tokens, positions, sum, dropout)
-///   final residual:      `vals.len() - 4`     (…, x, ln_f, logits, loss)
+///   final residual:      `graph.final_state`  (the last residual, labelled by model.build)
 /// Both are shape-checked (`block_size * n_embd` f32s), so a build-order
 /// change fails loudly here instead of silently gating the wrong node.
 namespace spinorlm.capture
@@ -42,7 +42,7 @@ pub fn capture(m: spinorlm.checkpoint.Model, windows: Vec<Vec<u8>>, skip: u64) -
     let t = spinorlm.graph.Tape.new(g, t_len, 9)
     for i in 0..t_len { t.targets[i] = 0 }
     let id_embed = m.params.len() + 3
-    let id_final = t.vals.len() - 4
+    let id_final = g.final_state
     // shape tripwires: both capture nodes hold block_size x n_embd values
     assert t.vals[id_embed].len() == t_len * d
     assert t.vals[id_final].len() == t_len * d

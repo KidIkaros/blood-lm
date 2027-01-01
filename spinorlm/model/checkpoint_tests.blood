@@ -1,6 +1,6 @@
 namespace spinorlm.checkpoint
 
-const TINY: spinorlm.model.Config = spinorlm.model.Config { n_layer: 1, loop_r: 1, bilinear: false, n_head: 2, n_embd: 8, block_size: 6, vocab_size: 3, mask_cond: false }
+const TINY: spinorlm.model.Config = spinorlm.model.Config { n_layer: 1, loop_r: 1, bilinear: false, n_head: 2, n_embd: 8, block_size: 6, vocab_size: 3, mask_cond: false, deep_sup: false, energy_head: false }
 
 priv fn refused(bytes: [u8]) -> bool {
     try {
@@ -30,4 +30,20 @@ test "the sampler writes only bytes from the vocabulary, past the context length
         let b = s.next(1.0)
         assert b == 'a' || b == 'b' || b == 'c'
     }
+}
+test "the L7 flags survive a round trip; deep supervision leaves no trace" {
+    // Mask channel plus head: the file size carries both bits (+2d and +d).
+    let c = spinorlm.model.Config { n_layer: 1, loop_r: 1, bilinear: false, n_head: 2, n_embd: 8, block_size: 6, vocab_size: 3, mask_cond: true, deep_sup: true, energy_head: true }
+    let ps = spinorlm.model.init(c, 5)
+    let back = decode(encode(c, b"abc", ps))?
+    assert back.config.mask_cond && back.config.energy_head
+    // Deep supervision changes the loss layout only; eval reads the labelled readout either way.
+    assert !back.config.deep_sup
+    for i in 0..ps.len() { assert back.params[i].w == ps[i].w }
+    // Head without the mask channel: +d alone, so the mask flag must stay false.
+    let c2 = spinorlm.model.Config { n_layer: 1, loop_r: 1, bilinear: false, n_head: 2, n_embd: 8, block_size: 6, vocab_size: 3, mask_cond: false, deep_sup: false, energy_head: true }
+    let ps2 = spinorlm.model.init(c2, 5)
+    let back2 = decode(encode(c2, b"abc", ps2))?
+    assert !back2.config.mask_cond && back2.config.energy_head
+    for i in 0..ps2.len() { assert back2.params[i].w == ps2[i].w }
 }

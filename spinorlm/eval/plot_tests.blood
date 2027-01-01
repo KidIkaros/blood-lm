@@ -1,6 +1,6 @@
 namespace spinorlm.plot
 
-const TINY: spinorlm.model.Config = spinorlm.model.Config { n_layer: 2, loop_r: 1, bilinear: false, n_head: 2, n_embd: 8, block_size: 6, vocab_size: 4, mask_cond: false }
+const TINY: spinorlm.model.Config = spinorlm.model.Config { n_layer: 2, loop_r: 1, bilinear: false, n_head: 2, n_embd: 8, block_size: 6, vocab_size: 4, mask_cond: false, deep_sup: false, energy_head: false }
 
 priv fn tiny() -> spinorlm.checkpoint.Model {
     spinorlm.checkpoint.Model { config: TINY, vocab: b"\n<ab", params: spinorlm.model.init(TINY, 5) }

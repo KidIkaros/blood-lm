@@ -123,3 +123,43 @@ test "vjp: block and tile, and tiling the blocks of a matrix rebuilds it" {
     forward(g, ps, mut t, false)
     assert t.vals[whole] == ps[0].w
 }
+test "bce_head: forward is the mean stable BCE against the detached argmax" {
+    let ps: Vec<Param> = [Param.new("s", 2, 1, [0.0, -1.0]), Param.new("l", 2, 3, [3.0, 0.0, 0.0, 0.0, 3.0, 0.0])]
+    let g = Graph.new(ps, 2)
+    let _ = g.bce_head(0, 1)
+    let t = Tape.new(g, 2, 1)
+    t.targets[0] = 0
+    t.targets[1] = 1
+    forward(g, ps, mut t, false)
+    // Row 0: argmax 0 equals the target, so its BCE is ln 2. Row 1: argmax 2 misses the target
+    // 1, so its BCE is ln(1 + e^1). The mean of the two is the loss.
+    let expect = (std.f64.ln(2.0) + std.f64.ln(1.0 + std.f64.exp(1.0))) / 2.0
+    assert (t.loss().to_f64() - expect).abs() < 0.00001
+}
+
+test "vjp: bce_head scores move the loss, and the logits carry none" {
+    let ps: Vec<Param> = [random_param("s", 6, 1, 1), random_param("l", 6, 4, 2)]
+    let g = Graph.new(ps, 6)
+    let _ = g.bce_head(0, 1)
+    assert worst_error(g, mut ps, 6) < 0.0002
+}
+
+test "cross_entropy: stacked rows wrap onto the targets" {
+    // 4 rows over 2 targets: rows 0, 2 are scored against target 0, rows 1, 3 against target 2.
+    let ps: Vec<Param> = [Param.new("l", 4, 3, [10.0, 0.0, 0.0, 0.0, 0.0, 10.0, 10.0, 0.0, 0.0, 0.0, 0.0, 10.0])]
+    let g = Graph.new(ps, 2)
+    let _ = g.cross_entropy(0)
+    let t = Tape.new(g, 2, 1)
+    t.targets[0] = 0
+    t.targets[1] = 2
+    forward(g, ps, mut t, false)
+    // Every row's argmax hits its target, so the loss is near zero.
+    assert t.loss() < 0.001
+}
+
+test "vjp: cross_entropy over stacked rows" {
+    let ps: Vec<Param> = [random_param("l", 4, 4, 1)]
+    let g = Graph.new(ps, 2)
+    let _ = g.cross_entropy(0)
+    assert worst_error(g, mut ps, 2) < 0.0002
+}

@@ -1,6 +1,6 @@
 namespace spinorlm.trainer
 
-const TINY: spinorlm.model.Config = spinorlm.model.Config { n_layer: 1, loop_r: 1, bilinear: false, n_head: 2, n_embd: 16, block_size: 8, vocab_size: 4, mask_cond: false }
+const TINY: spinorlm.model.Config = spinorlm.model.Config { n_layer: 1, loop_r: 1, bilinear: false, n_head: 2, n_embd: 16, block_size: 8, vocab_size: 4, mask_cond: false, deep_sup: false, energy_head: false }
 const ADAM: Adam = Adam { beta1: 0.9, beta2: 0.99, weight_decay: 0.0, grad_clip: 1.0 }
 
 test "the schedule warms up, peaks and decays to the minimum" {
@@ -34,5 +34,25 @@ test "splitting a batch over more tapes leaves its gradient the same" {
         for p in 0..one.params.len() {
             for i in 0..one.params[p].g.len() { assert (one.params[p].g[i] - four.params[p].g[i]).abs() < 0.00001 }
         }
+    }
+}
+test "deep supervision with the energy head trains end to end" {
+    let c = spinorlm.model.Config { n_layer: 1, loop_r: 3, bilinear: true, n_head: 2, n_embd: 16, block_size: 8, vocab_size: 4, mask_cond: false, deep_sup: true, energy_head: true }
+    let ps = spinorlm.model.init(c, 1)
+    let ids: Vec<u8> = [(i % 4).to_u8() for i in 0u64..200]
+    provide { std.tasks.PoolTasks } {
+        let t = Trainer.new(c, ps, 4, 2, 0.0, 1)
+        t.diffusion = true
+        t.sigma_max = 0.75
+        t.vocab_len = 4
+        let rng = std.rand.seeded(1)
+        let _ = t.gradient(ids, mut rng)
+        // The head's own parameter — the last one — receives a gradient from the BCE term.
+        let g = t.params[t.params.len() - 1].g
+        let mag: f64 = 0.0
+        for i in 0..g.len() { mag += g[i].to_f64().abs() }
+        assert mag > 0.0
+        let loss = t.step(ids, mut rng, ADAM, 0.01)
+        assert loss > 0.0 && loss < 100.0
     }
 }

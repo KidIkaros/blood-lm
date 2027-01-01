@@ -22,6 +22,10 @@ pub struct TrainOptions {
     heavy_mask: bool
     @cli.Command(help: "Mask conditioning (L4): a learned channel marks which positions are corrupted")
     mask_cond: bool
+    @cli.Command(help: "Deep supervision (L7): every loop pass's readout is supervised, not just the final state's")
+    deep_sup: bool
+    @cli.Command(help: "Energy head (L7): a learned per-pass correctness head trained with BCE")
+    energy_head: bool
     @cli.Command(default: "4")
     n_head: u64
     @cli.Command(default: "128")
@@ -67,6 +71,7 @@ fn train(o: TrainOptions) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } f
     std.sys.Fs.make_dir_all(o.out_dir)?
     let config = spinorlm.model.Config {
         n_layer: o.n_layer, loop_r: o.loop_r, bilinear: o.bilinear, n_head: o.n_head, n_embd: o.n_embd, block_size: o.block_size, vocab_size: corpus.vocab.len(), mask_cond: o.mask_cond,
+        deep_sup: o.deep_sup, energy_head: o.energy_head,
     }
     let params = spinorlm.model.init(config, o.seed)
     say("${corpus.train.len()} training and ${corpus.val.len()} validation tokens, ${corpus.vocab.len()} distinct")?

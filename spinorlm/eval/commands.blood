@@ -134,7 +134,7 @@ fn refine(o: RefineOptions) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.
         marked.push(bad)
         tokens.push(if bad { rng.below(v) } else { c })
     }
-    let logits_node = g.nodes[g.nodes.len() - 1].args[0]
+    let logits_node = g.readout
     let locked: Vec<bool> = [false for _ in 0..n]
     say("corrupted:")?
     std.sys.Stdio.write_out([model.vocab[tokens[i]] for i in 0..n])?
@@ -209,6 +209,8 @@ pub struct SweepOptions {
     freeze_rand: bool
     @cli.Command(help: "Rank the freeze by a learned head file instead of the model's confidence", default: "")
     freeze_head: str
+    @cli.Command(help: "Lock positions where the model's learned head calls the entering state correct (score > 0) instead of freezing by confidence; the model needs --energy-head", default: "false")
+    halt: bool
     @cli.Command(default: "1337")
     seed: u64
 }
@@ -306,14 +308,18 @@ fn sweep(o: SweepOptions) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.Io
     let n = model.config.block_size
     let v = model.config.vocab_size
     let clean = spinorlm.data.encode(model.vocab, o.start)
-    let logits_node = g.nodes[g.nodes.len() - 1].args[0]
+    let logits_node = g.readout
     let scratch = Vec.filled<f32>(v, 0.0)
     let d = model.config.n_embd
-    let id_final = t.vals.len() - 4
+    let id_final = g.final_state
     let use_head: bool = o.freeze_head != ""
     let head = if use_head { spinorlm.freeze.load(o.freeze_head)? } else { scalpel.decision.Head { mean: [], std: [], w: [], b: 0.0 } }
     if use_head && t.vals[id_final].len() != n * d {
         std.sys.Stdio.eprintln("spinorlm: --freeze-head expects states of the model's width")
+        return
+    }
+    if o.halt && g.head == 0 {
+        std.sys.Stdio.eprintln("spinorlm: --halt needs a model trained with --energy-head")
         return
     }
     let cstr = std.text.fmt_f32_fixed(o.corrupt, 2)
@@ -368,6 +374,8 @@ fn sweep(o: SweepOptions) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.Io
         let ce_in: f64 = ce_marked(vals, marked, clean, n, v, mut scratch)
         let e_in: f64 = if o.gate == "ce" { energy(vals, tokens, 0, n, v, mut scratch) } else { 0.0 }
         let states: Vec<Vec<f64>> = if use_head && o.freeze_q > 0.0 { capture_states(t.vals[id_final].view_of().to_vec(), n, d) } else { [] }
+        // The head's opinion on the state entering this pass, same timing as `states`.
+        let hs: Vec<f32> = if g.head > 0 { t.vals[g.head].view_of().to_vec() } else { Vec.filled<f32>(n, 0.0) }
         // Row 0: the corrupted text as it stands — the floor every arm must beat.
         let nfix: u64 = 0
         let nfixc: u64 = 0
@@ -467,7 +475,22 @@ fn sweep(o: SweepOptions) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.Io
             }
             // The chosen rewrite, then the re-corruption that escapes fixed points.
             if have {
-                if o.freeze_q > 0.0 {
+                if o.halt {
+                    // L7 learned halt: lock a position where the head calls the entering state
+                    // correct (score > 0, i.e. P(home) > 0.5); remask still applies.
+                    for i in 0..n {
+                        if !locked[i] {
+                            let pick = picks[best * n + i]
+                            tokens[i] = pick
+                            locked[i] = hs[i] > 0.0
+                        }
+                    }
+                    if o.remask_sigma > 0.0 {
+                        for i in 0..n {
+                            if !locked[i] && rng.unit_f32() < o.remask_sigma { tokens[i] = rng.below(v) }
+                        }
+                    }
+                } else if o.freeze_q > 0.0 {
                     // L3: rank the unlocked positions by the entering state's confidence, freeze
                     // the top-q fraction, remask the rest. Ranks use the pre-pass locked state,
                     // so locking mid-loop cannot distort a later position's rank.
@@ -539,6 +562,7 @@ fn sweep(o: SweepOptions) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.Io
                 ce_in = ce_marked(vals, marked, clean, n, v, mut scratch)
                 e_in = if o.gate == "ce" { energy(vals, tokens, 0, n, v, mut scratch) } else { 0.0 }
                 states = if use_head && o.freeze_q > 0.0 { capture_states(t.vals[id_final].view_of().to_vec(), n, d) } else { states }
+                if g.head > 0 { hs = t.vals[g.head].view_of().to_vec() }
             }
         }
     }
@@ -582,8 +606,8 @@ fn freeze_head(o: FreezeHeadOptions) needs { std.sys.Fs, std.sys.Stdio } fails {
     let v = model.config.vocab_size
     let d = model.config.n_embd
     let t = spinorlm.graph.Tape.new(g, n, 9)
-    let logits_node = g.nodes[g.nodes.len() - 1].args[0]
-    let id_final = t.vals.len() - 4
+    let logits_node = g.readout
+    let id_final = g.final_state
     if t.vals[id_final].len() != n * d {
         std.sys.Stdio.eprintln("spinorlm: the model's state width does not match its config")
         return

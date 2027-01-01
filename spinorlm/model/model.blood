@@ -13,6 +13,10 @@ pub struct Config {
     pub vocab_size: u64
     /// L4: add the learned corruption-mask channel (wme) to the input embedding.
     pub mask_cond: bool
+    /// L7: supervise every loop pass's readout, not just the final state's.
+    pub deep_sup: bool
+    /// L7: learned energy/correctness head (we) trained with per-pass BCE.
+    pub energy_head: bool
 }
 
 // Where each matrix sits in the list `init` returns.
@@ -49,8 +53,9 @@ pub fn init(c: Config, seed: u64) -> Vec<spinorlm.graph.Param> {
     }
     ps.push(gain("ln_f", d))
     // Last, so FIRST_BLOCK and every block index stay put for older checkpoints; the checkpoint
-    // infers this param's presence from the file size, not from a header field.
+    // infers these params' presence from the file size, not from a header field.
     if c.mask_cond { ps.push(normal("wme", 2, d, 0.02, mut rng)) }
+    if c.energy_head { ps.push(normal("we", d, 1, 0.02, mut rng)) }
     ps
 }
 
@@ -84,7 +89,11 @@ pub fn build(c: Config, params: [spinorlm.graph.Param], seqs: u64, dropout: f32)
     }
     let x = g.dropout(sum, dropout)
     let stride = block_stride(c)
+    let ln_f = FIRST_BLOCK + c.n_layer * stride
     let loops = if c.loop_r < 1 { 1 } else { c.loop_r }
+    // L7 deep supervision: every pass's readout is collected here and stacked into one loss.
+    let pass_normed: Vec<u64> = []
+    let pass_logits: Vec<u64> = []
     for l in 0..c.n_layer {
         let p = FIRST_BLOCK + l * stride
         for _ in 0..loops {
@@ -107,11 +116,46 @@ pub fn build(c: Config, params: [spinorlm.graph.Param], seqs: u64, dropout: f32)
                 let mlp = g.dropout(back, dropout)
                 x = g.add(x, mlp)
             }
+            if c.deep_sup {
+                let n = g.layer_norm(x, ln_f)
+                pass_normed.push(n)
+                pass_logits.push(g.matmul_t(n, WTE))
+            }
         }
     }
-    let last = g.layer_norm(x, FIRST_BLOCK + c.n_layer * stride)
-    let logits = g.matmul_t(last, WTE)
-    let _ = g.cross_entropy(logits)
+    // The readout eval decodes from: the final pass's logits. Under deep supervision those are
+    // already in the stack; otherwise they are computed here as before.
+    let readout = if c.deep_sup {
+        pass_logits[pass_logits.len() - 1]
+    } else {
+        g.matmul_t(g.layer_norm(x, ln_f), WTE)
+    }
+    let loss_input = if c.deep_sup { g.tile(move pass_logits, 1) } else { readout }
+    let ce = g.cross_entropy(loss_input)
+    // L7 energy head: per-pass correctness BCE (the EBR convergence loss), scaled 0.5 and added.
+    // The head node eval reads is the last pass's score — the opinion on the state entering the
+    // next decode pass, the same timing as the confidence capture.
+    let head: u64 = 0
+    if c.energy_head {
+        let we = ln_f + if c.mask_cond { 1 } else { 0 } + 1
+        let scores: Vec<u64> = []
+        if c.deep_sup {
+            for n in pass_normed { scores.push(g.matmul(n, we)) }
+        } else {
+            scores.push(g.matmul(g.layer_norm(x, ln_f), we))
+        }
+        let head_id = scores[scores.len() - 1]
+        let stacked: u64 = 0
+        if scores.len() > 1 {
+            stacked = g.tile(move scores, 1)
+        } else {
+            stacked = scores[0]
+        }
+        let bce = g.bce_head(stacked, loss_input)
+        let _ = g.add(ce, g.scale(bce, 0.5))
+        head = head_id
+    }
+    spinorlm.graph.Graph.label(mut g, readout, x, head, ce)
     g
 }
 

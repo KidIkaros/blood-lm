@@ -60,6 +60,9 @@ pub enum Op {
     Tile(u64)
     /// The mean cross-entropy of each row of logits against its target.
     CrossEntropy
+    /// Mean BCE of head scores against per-position correctness: 1 where the paired logits'
+    /// argmax is the target token, else 0. The logits get no gradient (argmax is detached).
+    BceHead
 }
 
 pub struct Node {
@@ -74,12 +77,30 @@ pub struct Graph {
     pub params: u64
     /// Tokens per sequence, which is where positions start again from 0.
     pub context: u64
+    /// The logits node eval reads out. Deep supervision changes the tail layout, so consumers
+    /// must not infer it from node order. 0 when the graph was never labelled (test graphs).
+    pub readout: u64
+    /// The final residual state (the last LayerNorm's input). 0 when unlabelled.
+    pub final_state: u64
+    /// The energy/correctness head's score node (one row per supervised state). 0 = no head.
+    pub head: u64
+    /// The cross-entropy loss node. 0 when unlabelled.
+    pub ce: u64
 }
 
 /// A graph that holds only its parameters: node `i` is `params[i]`.
 pub fn Graph.new(params: [Param], context: u64) -> Graph {
     let nodes = [Node { op: .Param, rows: p.rows, cols: p.cols, args: [] } for p in params]
-    Graph { nodes, params: params.len(), context }
+    Graph { nodes, params: params.len(), context, readout: 0, final_state: 0, head: 0, ce: 0 }
+}
+
+/// Records which nodes are the readout logits, the final residual state, the head scores, and the
+/// CE loss, so eval consumers don't infer them from node order.
+pub fn Graph.label(mut g: Graph, readout: u64, final_state: u64, head: u64, ce: u64) {
+    g.readout = readout
+    g.final_state = final_state
+    g.head = head
+    g.ce = ce
 }
 
 priv fn Graph.push(mut g: Graph, op: Op, rows: u64, cols: u64, move args: Vec<u64>) -> u64 {
@@ -151,6 +172,13 @@ pub fn Graph.tile(mut g: Graph, move parts: Vec<u64>, across: u64) -> u64 {
 
 pub fn Graph.cross_entropy(mut g: Graph, logits: u64) -> u64 { g.push(.CrossEntropy, 1, 1, [logits]) }
 
+/// Mean BCE of `scores` (rows × 1) against per-row correctness: 1 where the argmax of the paired
+/// `logits` row equals that row's target token, else 0. `logits` gets no gradient.
+pub fn Graph.bce_head(mut g: Graph, scores: u64, logits: u64) -> u64 {
+    assert g.rows(scores) == g.rows(logits) && g.cols(scores) == 1
+    g.push(.BceHead, 1, 1, [scores, logits])
+}
+
 /// A node with the same shape as `a`.
 priv fn Graph.like(mut g: Graph, op: Op, a: u64, move args: Vec<u64>) -> u64 {
     let rows = g.rows(a)
@@ -170,6 +198,8 @@ pub struct Tape {
     pub targets: Vec<u64>
     /// L4 conditioning: 1 marks a position the denoiser must rewrite, 0 marks clean context.
     pub mask: Vec<u64>
+    /// The graph's CE loss node, for [[Tape.row_loss]]; 0 when the graph was never labelled.
+    pub ce: u64
     pub rng: std.rand.Rng
     scratch: spinorlm.kernels.Scratch
 }
@@ -178,6 +208,7 @@ pub fn Tape.new(g: Graph, rows: u64, seed: u64) -> Tape {
     let t = Tape {
         vals: [], grads: [], saved: [],
         tokens: Vec.filled<u64>(rows, 0), targets: Vec.filled<u64>(rows, 0), mask: Vec.filled<u64>(rows, 0),
+        ce: g.ce,
         rng: std.rand.seeded(seed), scratch: spinorlm.kernels.Scratch.new(),
     }
     for node in g.nodes {
@@ -198,9 +229,11 @@ pub fn Tape.new(g: Graph, rows: u64, seed: u64) -> Tape {
 /// The value of the last node, which is the loss.
 pub fn Tape.loss(t: Tape) -> f32 { t.vals[t.vals.len() - 1][0] }
 
-/// The loss of row `i` alone: `-ln` of the probability its target got.
+/// The loss of row `i` alone: `-ln` of the probability its target got. On a deep-supervised graph
+/// the stacked CE's rows are per-pass blocks over the same targets, so this is the first pass's CE.
 pub fn Tape.row_loss(t: Tape, i: u64) -> f32 {
-    let odds: view Vec<f32> = t.saved[t.saved.len() - 1]
+    let id = if t.ce > 0 { t.ce } else { t.saved.len() - 1 }
+    let odds: view Vec<f32> = t.saved[id]
     -std.f32.ln(odds[i * (odds.len() / t.targets.len()) + t.targets[i]])
 }
 
@@ -297,13 +330,37 @@ pub fn forward(g: Graph, params: [Param], mut t: Tape, training: bool) {
             },
             .CrossEntropy => {
                 let wide = g.cols(node.args[0])
+                let rows = g.rows(node.args[0])
                 let total: f64 = 0.0
-                for i in 0..t.targets.len() {
+                for i in 0..rows {
                     let row = a[i * wide..(i + 1) * wide]
                     let log_sum = spinorlm.kernels.softmax(row, mut saved.slice_mut(i * wide, (i + 1) * wide))
-                    total += (log_sum - row[t.targets[i]]).to_f64()
+                    total += (log_sum - row[t.targets[i % t.targets.len()]]).to_f64()
                 }
-                y[0] = (total / t.targets.len().to_f64()).to_f32()
+                y[0] = (total / rows.to_f64()).to_f32()
+            },
+            .BceHead => {
+                let wide = g.cols(node.args[1])
+                let rows = g.rows(node.args[0])
+                let lg = value(params, t.vals, node.args[1])
+                let total: f64 = 0.0
+                for i in 0..rows {
+                    let target = t.targets[i % t.targets.len()]
+                    let best: f32 = lg[i * wide]
+                    let bi: u64 = 0
+                    for j in 1..wide {
+                        if lg[i * wide + j] > best {
+                            best = lg[i * wide + j]
+                            bi = j
+                        }
+                    }
+                    let y_i: f64 = if bi == target { 1.0 } else { 0.0 }
+                    let s = a[i].to_f64()
+                    // ln(1 + e^s) - s*y, stable: ln(1 + e^-|s|) + max(s, 0) - s*y.
+                    let e = std.f64.exp(if s > 0.0 { -s } else { s })
+                    total += std.f64.ln(1.0 + e) + (if s > 0.0 { s } else { 0.0 }) - s * y_i
+                }
+                y[0] = (total / rows.to_f64()).to_f32()
             },
         }
         t.vals[id] = move y
@@ -402,11 +459,36 @@ priv fn vjp(g: Graph, params: [Param], mut t: Tape, node: Node, id: u64, dy: [f3
             }
         },
         // `saved` is softmax(logits), and dL/d(logits) = (softmax(logits) - onehot(target)) / rows.
+        // Stacked rows (deep supervision) wrap onto the targets, so every pass is supervised.
         .CrossEntropy => {
             let wide = g.cols(x)
-            let s = dy[0] / t.targets.len().to_f32()
+            let rows = g.rows(x)
+            let s = dy[0] / rows.to_f32()
             spinorlm.kernels.add_scaled(mut t.grads[x], t.saved[id], s)
-            for i in 0..t.targets.len() { t.grads[x][i * wide + t.targets[i]] -= s }
+            for i in 0..rows { t.grads[x][i * wide + t.targets[i % t.targets.len()]] -= s }
+        },
+        // dL/d(scores) = (sigmoid(scores) - correctness) / rows; the logits' argmax is detached.
+        .BceHead => {
+            let lg = value(params, t.vals, node.args[1])
+            let wide = g.cols(node.args[1])
+            let rows = g.rows(x)
+            let sc = value(params, t.vals, x)
+            let d = dy[0] / rows.to_f32()
+            for i in 0..rows {
+                let target = t.targets[i % t.targets.len()]
+                let best: f32 = lg[i * wide]
+                let bi: u64 = 0
+                for j in 1..wide {
+                    if lg[i * wide + j] > best {
+                        best = lg[i * wide + j]
+                        bi = j
+                    }
+                }
+                let y_i: f32 = if bi == target { 1.0 } else { 0.0 }
+                let s = sc[i]
+                let p = (1.0 / (1.0 + std.f64.exp((-s).to_f64()))).to_f32()
+                t.grads[x][i] += d * (p - y_i)
+            }
         },
     }
 }

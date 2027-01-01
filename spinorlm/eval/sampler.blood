@@ -24,7 +24,7 @@ pub fn Sampler.next(mut s: Sampler, temperature: f32) -> u8 requires temperature
     // Attention is causal, so whatever fills the rows after the last token cannot affect it.
     for i in 0..used { s.tape.tokens[i] = s.history[from + i].to_u64() }
     spinorlm.graph.forward(s.graph, s.model.params, mut s.tape, false)
-    let logits_node = s.graph.nodes[s.graph.nodes.len() - 1].args[0]
+    let logits_node = s.graph.readout
     let n = s.model.config.vocab_size
     let logits = [x / temperature for x in s.tape.vals[logits_node].view_of()[(used - 1) * n..used * n]]
     let odds = spinorlm.graph.zeros(n)

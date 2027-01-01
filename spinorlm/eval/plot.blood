@@ -193,7 +193,7 @@ pub fn read(m: spinorlm.checkpoint.Model, line: str) -> Reading fails { Unusable
         if g.nodes[id].op is .CausalSoftmax { attention.push(tape.vals[id].clone()) }
     }
     let v = m.config.vocab_size
-    let logits = g.nodes[g.nodes.len() - 1].args[0]
+    let logits = g.readout
     let odds = spinorlm.graph.zeros(v)
     let bits: Vec<f64> = []
     for i in 0..bytes.len() {
