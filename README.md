@@ -91,7 +91,12 @@ activation-gating primitives (SCALPEL M1+M2).
   Stage-1 edit (rank-1 delta on the last block's mlp c_proj, input direction in
   the null space of canary gate activations, write direction = a normalized wte
   row): target token suppressed +7.73 nats at |delta|=0.3 with val drift 0.00
-  and canary recovery drop 0.00 at every swept delta. `spinorlm/verify_tests.blood`:
+  and canary recovery drop 0.00 at every swept delta.
+- **M5 decision head** — `scalpel/decision.blood` + `spinorlm/head_tests.blood`:
+  logistic heads trained in Blood (GD on cross-entropy) over captured states,
+  labels derived from the substrate: Q1 "corrupted?" AUC 1.00 (norm 0.47),
+  Q2 "late position?" AUC 1.00 (norm 0.40); confidence-gate coverage asserted.
+  Honest negative: passage-half AUC 0.54 (content identity weakly encoded). `spinorlm/verify_tests.blood`:
   byte-exact encode/decode round-trip, single-param edit isolation, byte-exact
   rollback, and bit-for-bit reload parity.
 
