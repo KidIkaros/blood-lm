@@ -87,6 +87,13 @@ activation-gating primitives (SCALPEL M1+M2).
   windows, single-position states, interleaved fit/calibrate/holdout split):
   clean holdout pass >= 90% and all 60 adversarial decoys rejected at exactly
   0.0 rate at k=32.
+- **M3+M4 edits & verification** — `spinorlm/edit_tests.blood`: null-space-first
+  Stage-1 edit (rank-1 delta on the last block's mlp c_proj, input direction in
+  the null space of canary gate activations, write direction = a normalized wte
+  row): target token suppressed +7.73 nats at |delta|=0.3 with val drift 0.00
+  and canary recovery drop 0.00 at every swept delta. `spinorlm/verify_tests.blood`:
+  byte-exact encode/decode round-trip, single-param edit isolation, byte-exact
+  rollback, and bit-for-bit reload parity.
 
 ## Credits & licenses
 
