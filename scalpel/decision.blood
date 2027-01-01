@@ -1,0 +1,107 @@
+/// SCALPEL M5 — decision head: a logistic scorer over standardized captured
+/// states, trained in Blood (full-batch GD on cross-entropy, no backprop
+/// framework), plus honest evaluation primitives: pair-count AUC, binned ECE,
+/// and the norm-threshold baseline scorer.
+namespace scalpel.decision
+
+/// A trained logistic head: standardization stats + weights + bias.
+pub struct Head {
+    pub mean: Vec<f64>
+    pub std: Vec<f64>
+    pub w: Vec<f64>
+    pub b: f64
+}
+
+/// Standardize a raw state against stored mean/std (floor guards constants).
+pub fn standardize(mean: Vec<f64>, stdv: Vec<f64>, s: Vec<f64>) -> Vec<f64> {
+    let out: Vec<f64> = [0.0 for _ in 0..s.len()]
+    for i in 0..s.len() {
+        let sd = if stdv[i] < 0.00000001 { 1.0 } else { stdv[i] }
+        out[i] = (s[i] - mean[i]) / sd
+    }
+    out
+}
+
+/// Train a logistic head by full-batch gradient descent on cross-entropy.
+/// Labels are 1.0 (positive) / 0.0 (negative). Deterministic.
+pub fn train(states: Vec<Vec<f64>>, labels: Vec<f64>, steps: u64, lr: f64) -> Head {
+    let d = states[0].len()
+    let n = states.len()
+    let nf = n.to_f64()
+    let mean: Vec<f64> = [0.0 for _ in 0..d]
+    for s in 0..n {
+        for i in 0..d { mean[i] = mean[i] + states[s][i] / nf }
+    }
+    let stdv: Vec<f64> = [0.0 for _ in 0..d]
+    for s in 0..n {
+        for i in 0..d {
+            let dd = states[s][i] - mean[i]
+            stdv[i] = stdv[i] + dd * dd / nf
+        }
+    }
+    for i in 0..d { stdv[i] = stdv[i].sqrt() }
+    // precompute standardized features once; they never change during GD
+    let x: Vec<Vec<f64>> = []
+    for s in 0..n { x.push(standardize(mean, stdv, states[s])) }
+    let h = Head { mean, std: stdv, w: [0.0 for _ in 0..d], b: 0.0 }
+    for _ in 0..steps {
+        let gw: Vec<f64> = [0.0 for _ in 0..d]
+        let gb = 0.0
+        for s in 0..n {
+            let z = scalpel.linalg.dot(h.w, x[s]) + h.b
+            let gy = 1.0 / (1.0 + std.f64.exp(-z)) - labels[s]
+            for i in 0..d { gw[i] = gw[i] + gy * x[s][i] / nf }
+            gb = gb + gy / nf
+        }
+        for i in 0..d { h.w[i] = h.w[i] - lr * gw[i] }
+        h.b = h.b - lr * gb
+    }
+    h
+}
+
+/// Probability the label is 1 for a raw state.
+pub fn score(h: Head, s: Vec<f64>) -> f64 {
+    let x = standardize(h.mean, h.std, s)
+    1.0 / (1.0 + std.f64.exp(-(scalpel.linalg.dot(h.w, x) + h.b)))
+}
+
+/// Mann-Whitney AUC by pair counting: P(pos > neg) + 0.5 * P(tie).
+pub fn auc(pos: Vec<f64>, neg: Vec<f64>) -> f64 {
+    let win: f64 = 0.0
+    for a in 0..pos.len() {
+        for b in 0..neg.len() {
+            if pos[a] > neg[b] { win += 1.0 }
+            else if pos[a] == neg[b] { win += 0.5 }
+        }
+    }
+    let den = pos.len().to_f64() * neg.len().to_f64()
+    if den > 0.0 { win / den } else { 0.5 }
+}
+
+/// Expected calibration error over `bins` equal-width score bins in [0, 1].
+pub fn ece(scores: Vec<f64>, labels: Vec<f64>, bins: u64) -> f64 {
+    let n = scores.len().to_f64()
+    let total: f64 = 0.0
+    for k in 0..bins {
+        let lo = k.to_f64() / bins.to_f64()
+        let hi = (k + 1).to_f64() / bins.to_f64()
+        let cnt: f64 = 0.0
+        let conf: f64 = 0.0
+        let pos: f64 = 0.0
+        for i in 0..scores.len() {
+            let last = k == bins - 1
+            if scores[i] >= lo && (scores[i] < hi || (last && scores[i] <= 1.0)) {
+                cnt += 1.0
+                conf += scores[i]
+                pos += labels[i]
+            }
+        }
+        if cnt > 0.0 { total += cnt / n * (conf / cnt - pos / cnt).abs() }
+    }
+    total
+}
+
+/// The norm-threshold baseline scorer: RMS of the raw state.
+pub fn norm_score(s: Vec<f64>) -> f64 {
+    scalpel.linalg.norm(s) / s.len().to_f64().sqrt()
+}
