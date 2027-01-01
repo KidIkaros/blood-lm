@@ -63,6 +63,43 @@ Corpus: tiny Shakespeare — copy `data/tinyshakespeare.txt` (or fetch via clotg
 - Denoising CE (val 1.472) is **not comparable** to autoregressive bpc — targets include easy
   uncorrupted positions.
 
+## scalpel (weight-space surgery toolkit)
+
+`scalpel/` is a second workspace member: gradient-free weight-editing and
+activation-gating primitives (SCALPEL M1+M2).
+
+- **M1 `scalpel/linalg.blood`** — f64 row-major dense linear algebra:
+  covariance (ddof=1), Cholesky solve, ridge normal equations, power
+  iteration + deflation, Gram-Schmidt. 6 numpy-golden tests.
+- **M2 `scalpel/manifold.blood`** — unsupervised manifold gate over captured
+  residual states: top-k PCA axes (power iteration + deflation), two-sided
+  subspace-energy envelope, whitened in-span Mahalanobis (top-k only — a full
+  inverse amplifies noise directions on strongly low-rank data), residual-norm
+  ceiling, and two-sided rms (matched-norm gaussians are too uniform and fail
+  the floor). Thresholds = the calibration split's per-metric envelope
+  (resid ceiling skips its two largest outliers). Includes the three
+  adversarial decoy builders: norm-matched orthogonal, RMS-matched Gaussian,
+  cross-position permutation.
+- **M2 substrate adapter `spinorlm/capture.blood`** — residual-stream capture
+  from a trained checkpoint via public tape node values (no forward-pass
+  changes), and `spinorlm/capture_tests.blood` — the M2 receipt: structured
+  blob unit gate, plus the real-model run (trained R=3 denoiser, tiny-shakespeare
+  windows, single-position states, interleaved fit/calibrate/holdout split):
+  clean holdout pass >= 90% and all 60 adversarial decoys rejected at exactly
+  0.0 rate at k=32.
+- **M3+M4 edits & verification** — `spinorlm/edit_tests.blood`: null-space-first
+  Stage-1 edit (rank-1 delta on the last block's mlp c_proj, input direction in
+  the null space of canary gate activations, write direction = a normalized wte
+  row): target token suppressed +7.73 nats at |delta|=0.3 with val drift 0.00
+  and canary recovery drop 0.00 at every swept delta.
+- **M5 decision head** — `scalpel/decision.blood` + `spinorlm/head_tests.blood`:
+  logistic heads trained in Blood (GD on cross-entropy) over captured states,
+  labels derived from the substrate: Q1 "corrupted?" AUC 1.00 (norm 0.47),
+  Q2 "late position?" AUC 1.00 (norm 0.40); confidence-gate coverage asserted.
+  Honest negative: passage-half AUC 0.54 (content identity weakly encoded). `spinorlm/verify_tests.blood`:
+  byte-exact encode/decode round-trip, single-param edit isolation, byte-exact
+  rollback, and bit-for-bit reload parity.
+
 ## Credits & licenses
 
 - [clotgpt](https://github.com/ksturtzkopf/clotgpt) — design base, MIT (`spinorlm/LICENSE`).

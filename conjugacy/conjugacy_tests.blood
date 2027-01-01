@@ -1,0 +1,103 @@
+/// X1 receipt — exhaustive conjugacy check over the bounded universe.
+///
+/// Universe: 12 tree values, 144 snapshots, programs P (7 programs including
+/// synthesized coverage cascades). Runs: 144 x |P| x 12 per harness, both
+/// directions checked. Kill: any enumerated counterexample.
+namespace conjugacy.toy
+
+/// Count distinct elements (bijection check helper).
+fn distinct(v: Vec<u64>) -> u64 {
+    let c: u64 = 0
+    for i in 0..v.len() {
+        let dup = false
+        for j in 0..i {
+            if v[i] == v[j] { dup = true }
+        }
+        if !dup { c += 1 }
+    }
+    c
+}
+
+@timeout(ms: 300000)
+test "X1 conjugacy exhaustive receipt" {
+    // the value bijection f is a bijection on the 12-tree universe
+    let fv: Vec<u64> = []
+    for v in 0..12 { fv.push(f_val(v)) }
+    assert distinct(fv) == 12
+    // program set P
+    let P: Vec<Vec<Instr>> = []
+    // 1. identity
+    let pid: Vec<Instr> = []
+    mk(mut pid, .KArg, 0, 0, [])
+    P.push(pid)
+    // 2. constant
+    let pc: Vec<Instr> = []
+    mk(mut pc, .KConst, 0, 7, [])
+    P.push(pc)
+    // 3. slot swap
+    let ps: Vec<Instr> = []
+    let r1 = mk(mut ps, .KRead, 1, 0, [])
+    let w0 = mk(mut ps, .KWrite, 0, 0, [r1])
+    let r0 = mk(mut ps, .KRead, 0, 0, [])
+    let w1 = mk(mut ps, .KWrite, 1, 0, [r0])
+    mk(mut ps, .KSeq, 0, 0, [w0, w1])
+    P.push(ps)
+    // 4. ifz mix
+    let pm: Vec<Instr> = []
+    let a3 = mk(mut pm, .KArg, 0, 0, [])
+    let c5 = mk(mut pm, .KConst, 0, 5, [])
+    let rd = mk(mut pm, .KRead, 1, 0, [])
+    mk(mut pm, .KIfz, 0, 0, [a3, c5, rd])
+    P.push(pm)
+    // 5-7. coverage cascades: identity map, constant map, scramble map
+    let tid: Vec<u64> = []
+    for v in 0..12 { tid.push(v) }
+    P.push(synth(tid))
+    let tfl: Vec<u64> = []
+    for v in 0..12 { tfl.push(1) }
+    P.push(synth(tfl))
+    let tsc: Vec<u64> = []
+    for v in 0..12 { tsc.push((v + 5) % 12) }
+    P.push(synth(tsc))
+    // constructive coverage self-check: cascade 1 realizes the identity map,
+    // cascade 2 the constant map, cascade 3 the scramble on H1
+    let p_s1 = P[4]
+    for x in 0..12 {
+        let rr = run1(p_s1, x, mut 0, mut 0)
+        assert rr.val == x
+    }
+    let p_s2 = P[5]
+    for x in 0..12 {
+        let rr = run1(p_s2, x, mut 0, mut 0)
+        assert rr.val == 1
+    }
+    let p_s3 = P[6]
+    for x in 0..12 {
+        let rr = run1(p_s3, x, mut 0, mut 0)
+        assert rr.val == (x + 5) % 12
+    }
+    // exhaustive conjugacy check: RH(s,p,x) <=> RK(g(s),f(p),f(x)) yielding
+    // (f(y), g(t)), over all 144 snapshots, all 7 programs, all 12 arguments
+    let runs: u64 = 0
+    let viol: u64 = 0
+    for si in 0..144 {
+        let s1 = si / 12
+        let s2 = si % 12
+        let gs1 = f_val(s2)
+        let gs2 = f_val(s1)
+        for pi in 0..P.len() {
+            let trp = tr(P[pi])
+            for x in 0..12 {
+                let fx = f_val(x)
+                let r1 = run1(P[pi], x, mut s1, mut s2)
+                let r2 = run2(trp, fx, mut gs1, mut gs2)
+                runs += 1
+                if r2.val != f_val(r1.val) { viol += 1 }
+                if r2.s1 != f_val(r1.s2) { viol += 1 }
+                if r2.s2 != f_val(r1.s1) { viol += 1 }
+            }
+        }
+    }
+    assert runs == 12096
+    assert viol == 0
+}

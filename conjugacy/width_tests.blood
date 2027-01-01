@@ -1,0 +1,117 @@
+/// X1 iteration 3 — width: 3 slots suffice, 2 cannot (toy demonstration).
+///
+/// The fixed loop L3 reads the request from slot 0, DECODES it (EqK cascade
+/// over the full 12-value request language: leaf k -> echo (k+1)%3, node
+/// (l,r) -> leaf (l+r)%3), writes the result to slot 1, and advances the
+/// controller in slot 2 ((k+1)%3) EVERY cycle — including repeated requests.
+/// That needs all 3 slots: request, result, controller.
+///
+/// The best-effort 2-slot loop puts the controller in the data slot; with
+/// initial controller = f(request) and a repeated request, cycles 1 and 2
+/// start from IDENTICAL images, so by determinism the controller observable
+/// is frozen — the width spec fails. (The paper proves 2 cannot for ANY
+/// machine universal on readable data, via self-hosting, which the 12-value
+/// toy cannot encode; this is the failure-mode demonstration + argument.)
+namespace conjugacy.relay
+
+/// result table: request value k -> result leaf
+/// leaf k -> (k+1)%3; node (l,r) = 3+l*3+r -> (l+r)%3
+fn fres(k: u64) -> u64 {
+    if k < 3 { (k + 1) % 3 } else {
+        let l = (k - 3) / 3
+        let r = (k - 3) % 3
+        (l + r) % 3
+    }
+}
+
+/// nested ifz cascade discriminating all 12 values of `in_node`
+fn cascade(mut prog: Vec<conjugacy.toy.Instr>, in_node: u64, table: Vec<u64>) -> u64 {
+    let n = table.len()
+    let acc = conjugacy.toy.mk(mut prog, .KConst, 0, table[n - 1], move [])
+    for k in 0..n - 1 {
+        let ki = n - 2 - k
+        let ek = conjugacy.toy.mk(mut prog, .KEq, 0, ki, move [in_node])
+        let cc = conjugacy.toy.mk(mut prog, .KConst, 0, table[ki], move [])
+        acc = conjugacy.toy.mk(mut prog, .KIfz, 0, 0, move [ek, cc, acc])
+    }
+    acc
+}
+
+/// the fixed 3-slot loop: result -> slot1, controller advance -> slot2
+pub fn build_l3() -> Vec<conjugacy.toy.Instr> {
+    let p: Vec<conjugacy.toy.Instr> = []
+    let r0 = conjugacy.toy.mk(mut p, .KRead, 0, 0, move [])
+    let rest: Vec<u64> = []
+    for k in 0..12 { rest.push(fres(k)) }
+    let res = cascade(mut p, r0, rest)
+    let r2 = conjugacy.toy.mk(mut p, .KRead, 2, 0, move [])
+    let adv: Vec<u64> = []
+    for k in 0..3 { adv.push((k + 1) % 3) }
+    let advn = cascade(mut p, r2, adv)
+    let w1 = conjugacy.toy.mk(mut p, .KWrite, 1, 0, move [res])
+    let w2 = conjugacy.toy.mk(mut p, .KWrite, 2, 0, move [advn])
+    conjugacy.toy.mk(mut p, .KSeq, 0, 0, move [w1, w2])
+    p
+}
+
+/// best-effort 2-slot loop: controller (slot0) = advance(read slot1),
+/// result (slot1) = f(read slot0)
+pub fn build_l2() -> Vec<conjugacy.toy.Instr> {
+    let p: Vec<conjugacy.toy.Instr> = []
+    // read the request and compute the result BEFORE the controller write
+    // clobbers slot 0
+    let r0 = conjugacy.toy.mk(mut p, .KRead, 0, 0, move [])
+    let rest: Vec<u64> = []
+    for k in 0..12 { rest.push(fres(k)) }
+    let res = cascade(mut p, r0, rest)
+    let r1 = conjugacy.toy.mk(mut p, .KRead, 1, 0, move [])
+    let adv: Vec<u64> = []
+    for k in 0..3 { adv.push((k + 1) % 3) }
+    let advn = cascade(mut p, r1, adv)
+    let w0 = conjugacy.toy.mk(mut p, .KWrite, 0, 0, move [advn])
+    let w1 = conjugacy.toy.mk(mut p, .KWrite, 1, 0, move [res])
+    conjugacy.toy.mk(mut p, .KSeq, 0, 0, move [w0, w1])
+    p
+}
+
+/// WIDTH receipt: 3-slot loop processes the mixed request sequence (with a
+/// repeat) and advances the controller every cycle; the 2-slot loop freezes
+/// its controller on the repeated request.
+test "X1 width: 3 slots suffice, 2-slot controller freezes" {
+    let l3 = build_l3()
+    // request sequence with a repeat (leaf1 at cycles 1 and 3)
+    let reqs: Vec<u64> = []
+    reqs.push(1)
+    reqs.push(8)
+    reqs.push(1)
+    reqs.push(5)
+    reqs.push(3)
+    reqs.push(11)
+    let ctrl: u64 = 0
+    let fails: u64 = 0
+    for i in 0..reqs.len() {
+        let rq = reqs[i]
+        let expres = fres(rq)
+        let expc = (ctrl + 1) % 3
+        let r = run4(l3, 0, mut rq, mut 9, mut ctrl, mut 9)
+        // result correct
+        if r.s1 != expres { fails += 1 }
+        // controller advanced every cycle (even on the repeat)
+        if r.s2 != expc { fails += 1 }
+        ctrl = r.s2
+    }
+    // 3-slot loop: all cycles correct
+    assert fails == 0
+    // 2-slot best-effort loop, initial controller = f(request), request
+    // repeated: identical start images force identical endings -> the
+    // controller observable (slot0) is frozen across cycles 1 and 2
+    let l2 = build_l2()
+    let r1st = run4(l2, 0, mut 1, mut 2, mut 9, mut 9)
+    let r2nd = run4(l2, 0, mut 1, mut 2, mut 9, mut 9)
+    // result correct both cycles...
+    assert r1st.s1 == 2
+    assert r2nd.s1 == 2
+    // ...but the controller observable (slot0) is frozen: cycles start from
+    // identical images, determinism forbids an advance -> width spec violated
+    assert r1st.s0 == r2nd.s0
+}

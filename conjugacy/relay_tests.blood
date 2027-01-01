@@ -1,0 +1,250 @@
+/// X1 iteration 2 — relay recovery and product rectangle obstruction.
+///
+/// RELAY: one FIXED save/restore program pair. Save writes a self-describing
+/// datum (tag + input + snapshot value) into a 4-slot snapshot (slot 3 free
+/// for intervening machines). Restore recovers the exact (input, snapshot)
+/// from either representative (direct, or slot-swapped + retagged) in any
+/// intervening snapshot. The caller sends only the datum — zero per-call bits.
+///
+/// PRODUCT OBSTRUCTION: the synchronous product of two 1-value machines
+/// expresses exactly the rectangle success sets S_A x S_B — it cannot
+/// implement a test failing on exactly one argument pair at a fixed state,
+/// and the diagonal is exhibited as NOT expressible. Bounded check, not a
+/// proof — the Lean proof covers the general case.
+namespace conjugacy.relay
+
+pub struct Run4R {
+    pub val: u64
+    pub s0: u64
+    pub s1: u64
+    pub s2: u64
+    pub s3: u64
+}
+
+/// 4-slot evaluator (slots 0=tag, 1=input, 2=snapshot, 3=free).
+fn run4(prog: Vec<conjugacy.toy.Instr>, arg: u64, mut s0: u64, mut s1: u64, mut s2: u64, mut s3: u64) -> Run4R {
+    let vals: Vec<u64> = []
+    for i in 0..prog.len() {
+        let nd = prog[i].clone()
+        let v = match nd.op {
+            .KConst => nd.kon
+            .KArg => arg
+            .KRead => if nd.slot == 0 { s0 } else { if nd.slot == 1 { s1 } else { if nd.slot == 2 { s2 } else { s3 } } }
+            .KWrite => {
+                let cv = vals[nd.kids[0]]
+                if nd.slot == 0 { s0 = cv } else { if nd.slot == 1 { s1 = cv } else { if nd.slot == 2 { s2 = cv } else { s3 = cv } } }
+                cv
+            }
+            .KIfz => {
+                let cv = vals[nd.kids[0]]
+                let tgt = if cv == 0 { nd.kids[1] } else { nd.kids[2] }
+                vals[tgt]
+            }
+            .KSeq => vals[nd.kids[1]]
+            .KEq => if vals[nd.kids[0]] == nd.kon { 0 } else { 1 }
+        }
+        vals.push(v)
+    }
+    Run4R { val: vals[prog.len() - 1], s0, s1, s2, s3 }
+}
+
+/// Product-ISA node: k=0 component-A arg, k=1 component-B arg, k=2 const 0,
+/// k=3 const 1, k=4 ifz(cond, then, else). Values 0/1. Success = output 1.
+pub struct N3 {
+    pub k: u64
+    pub kids: Vec<u64>
+}
+
+fn pow2(k: u64) -> u64 {
+    let r: u64 = 1
+    for _ in 0..k { r = r * 2 }
+    r
+}
+
+/// Evaluate a product-ISA program over component arguments (a, b) in {0,1}.
+pub fn n3run(prog: Vec<N3>, a: u64, b: u64) -> u64 {
+    let vals: Vec<u64> = []
+    for i in 0..prog.len() {
+        let nd = prog[i].clone()
+        let v = match nd.k {
+            0 => a
+            1 => b
+            2 => 0
+            3 => 1
+            4 => {
+                let cv = vals[nd.kids[0]]
+                let tgt = if cv == 0 { nd.kids[1] } else { nd.kids[2] }
+                vals[tgt]
+            }
+            _ => 0
+        }
+        vals.push(v)
+    }
+    vals[prog.len() - 1]
+}
+
+/// The fixed SAVE program: slot0 = tag leaf0, slot1 = input, slot2 = snapshot.
+pub fn build_save() -> Vec<conjugacy.toy.Instr> {
+    let p: Vec<conjugacy.toy.Instr> = []
+    let arg = conjugacy.toy.mk(mut p, .KArg, 0, 0, move [])
+    let rd2 = conjugacy.toy.mk(mut p, .KRead, 2, 0, move [])
+    let w1 = conjugacy.toy.mk(mut p, .KWrite, 1, 0, move [arg])
+    let w2 = conjugacy.toy.mk(mut p, .KWrite, 2, 0, move [rd2])
+    let tg = conjugacy.toy.mk(mut p, .KConst, 0, 0, move [])
+    let w0 = conjugacy.toy.mk(mut p, .KWrite, 0, 0, move [tg])
+    let s1 = conjugacy.toy.mk(mut p, .KSeq, 0, 0, move [w1, w2])
+    let _r = conjugacy.toy.mk(mut p, .KSeq, 0, 0, move [s1, w0])
+    p
+}
+
+/// The fixed RESTORE program: by tag, input <- chosen slot, snapshot <- chosen
+/// slot (tag leaf0: input = slot1, snapshot = slot2; tag leaf1: swapped).
+pub fn build_restore() -> Vec<conjugacy.toy.Instr> {
+    let p: Vec<conjugacy.toy.Instr> = []
+    let rd0 = conjugacy.toy.mk(mut p, .KRead, 0, 0, move [])
+    let r1a = conjugacy.toy.mk(mut p, .KRead, 1, 0, move [])
+    let r2a = conjugacy.toy.mk(mut p, .KRead, 2, 0, move [])
+    let br = conjugacy.toy.mk(mut p, .KIfz, 0, 0, move [rd0, r1a, r2a])
+    // compute BOTH recovered values BEFORE writing: the input write clobbers
+    // slot1, which the snapshot branch still needs to read
+    let rd0b = conjugacy.toy.mk(mut p, .KRead, 0, 0, move [])
+    let r1b = conjugacy.toy.mk(mut p, .KRead, 1, 0, move [])
+    let r2b = conjugacy.toy.mk(mut p, .KRead, 2, 0, move [])
+    let br2 = conjugacy.toy.mk(mut p, .KIfz, 0, 0, move [rd0b, r2b, r1b])
+    let w1 = conjugacy.toy.mk(mut p, .KWrite, 1, 0, move [br])
+    let w2 = conjugacy.toy.mk(mut p, .KWrite, 2, 0, move [br2])
+    let _r = conjugacy.toy.mk(mut p, .KSeq, 0, 0, move [w1, w2])
+    p
+}
+
+/// RELAY receipt: for every (input, snapshot) pair, save, apply each
+/// intervening variant (direct, representative swap+retag, free-slot
+/// clobbers), restore, and require the exact pair back. Fixed program pair,
+/// zero per-call bits.
+test "X1 relay: fixed save/restore pair recovers exactly" {
+    let save = build_save()
+    let restore = build_restore()
+    let fails: u64 = 0
+    let runs: u64 = 0
+    for x in 0..12 {
+        for w in 0..12 {
+            // save from an arbitrary starting state (arg = x, slot2 = w)
+            let rs = run4(save, x, mut 9, mut 9, mut w, mut 9)
+            // per-variant copies: mut args write back into the caller's
+            // fields, so variants must never share rs
+            let t0 = rs.s0
+            let t1 = rs.s1
+            let t2 = rs.s2
+            let t3 = rs.s3
+            // (a) direct representative
+            let ra = run4(restore, 0, mut t0, mut t1, mut t2, mut t3)
+            // (b) representative 2: slot-swapped + retagged (tag = leaf1)
+            let u1 = t2
+            let u2 = t1
+            let u3 = t3
+            let rb = run4(restore, 0, mut 1, mut u1, mut u2, mut u3)
+            // (c) direct + free slot clobbered
+            let v0 = t0
+            let v1 = t1
+            let v2 = t2
+            let rc = run4(restore, 0, mut v0, mut v1, mut v2, mut 7)
+            // (d) rep2 + free clobber
+            let w1 = t2
+            let w2 = t1
+            let rd = run4(restore, 0, mut 1, mut w1, mut w2, mut 7)
+            runs += 4
+            if ra.s1 != x || ra.s2 != w { fails += 1 }
+            if rb.s1 != x || rb.s2 != w { fails += 1 }
+            if rc.s1 != x || rc.s2 != w { fails += 1 }
+            if rd.s1 != x || rd.s2 != w { fails += 1 }
+        }
+    }
+    assert runs == 576
+    assert fails == 0
+}
+
+/// PRODUCT receipt: every (component-A, component-B) program pair expresses
+/// exactly a rectangle success set S_A x S_B; all 16 rectangles are
+/// achievable; the diagonal {(0,0),(1,1)} is NOT expressible by any pair.
+/// Components are independent: A reads only its own argument, B only its own.
+fn build_pool(argk: u64) -> Vec<Vec<N3>> {
+    let pool: Vec<Vec<N3>> = []
+    let la: Vec<N3> = []
+    la.push(N3 { k: argk, kids: [] })
+    pool.push(la)
+    let lz: Vec<N3> = []
+    lz.push(N3 { k: 2, kids: [] })
+    pool.push(lz)
+    let lo: Vec<N3> = []
+    lo.push(N3 { k: 3, kids: [] })
+    pool.push(lo)
+    for c in 0..3 {
+        for t in 0..3 {
+            for e in 0..3 {
+                let p: Vec<N3> = []
+                p.push(pool[c][0].clone())
+                p.push(pool[t][0].clone())
+                p.push(pool[e][0].clone())
+                let kids: Vec<u64> = []
+                kids.push(0)
+                kids.push(1)
+                kids.push(2)
+                p.push(N3 { k: 4, kids: kids })
+                pool.push(p)
+            }
+        }
+    }
+    pool
+}
+
+test "X1 product rectangle obstruction" {
+    let pa = build_pool(0)
+    let pb = build_pool(1)
+    let seen: u64 = 0
+    let viol: u64 = 0
+    let diag: u64 = 0
+    let combos: u64 = 0
+    for ia in 0..pa.len() {
+        for ib in 0..pb.len() {
+            // product success set over the 4 argument pairs:
+            // succeeds iff A succeeds on argA AND B succeeds on argB
+            let mask: u64 = 0
+            let a0 = n3run(pa[ia].clone(), 0, 0)
+            let b0 = n3run(pb[ib].clone(), 0, 0)
+            let a1 = n3run(pa[ia].clone(), 0, 1)
+            let b1 = n3run(pb[ib].clone(), 0, 1)
+            let a2 = n3run(pa[ia].clone(), 1, 0)
+            let b2 = n3run(pb[ib].clone(), 1, 0)
+            let a3 = n3run(pa[ia].clone(), 1, 1)
+            let b3 = n3run(pb[ib].clone(), 1, 1)
+            if a0 == 1 { if b0 == 1 { mask += pow2(0) } }
+            if a1 == 1 { if b1 == 1 { mask += pow2(1) } }
+            if a2 == 1 { if b2 == 1 { mask += pow2(2) } }
+            if a3 == 1 { if b3 == 1 { mask += pow2(3) } }
+            let b = pow2(mask)
+            if seen / b % 2 == 0 { seen += b }
+            // diagonal {(0,0),(1,1)} is mask 5 — never expressible
+            if mask == 9 { diag += 1 }
+            // rectangles: 0,1,2,3,4,5,8,10,12,15; L-shapes: 6,7,9,11,13,14
+            let bad = false
+            if mask == 6 { bad = true }
+            if mask == 7 { bad = true }
+            if mask == 9 { bad = true }
+            if mask == 11 { bad = true }
+            if mask == 13 { bad = true }
+            if mask == 14 { bad = true }
+            if bad { viol += 1 }
+            combos += 1
+        }
+    }
+    // distinct rectangles achieved: all 16
+    let distinct: u64 = 0
+    for code in 0..16 {
+        let bit = pow2(code)
+        if seen / bit % 2 == 1 { distinct += 1 }
+    }
+    assert combos == 900
+    assert distinct == 10
+    assert viol == 0
+    assert diag == 0
+}

@@ -1,0 +1,174 @@
+/// SCALPEL extension lane X1 — conjugacy toy-harness verification.
+///
+/// Two complete toy harnesses over a bounded value universe (12 binary trees,
+/// depth <= 2, leaves {0,1,2}) with DIFFERENT instruction sets, snapshot
+/// layouts and a nontrivial leaf permutation (fixing leaf 0 so branch tests
+/// align). Each harness: effective evaluation (postorder tape, no recursion),
+/// coverage (any map on the universe is realizable by a synthesized ifz
+/// cascade — constructive, over all 12 values), and programs stored as
+/// postorder node lists.
+///
+/// Theorem check by exhaustive enumeration: for every snapshot s (144), every
+/// program p in P, every argument x (12): the H2 run on (g(s), f(p), f(x))
+/// yields (f(y), g(t)) exactly when the H1 run on (s, p, x) yields (y, t).
+/// Kill: any enumerated counterexample.
+namespace conjugacy.toy
+
+pub enum Op {
+    KConst
+    KArg
+    KRead
+    KWrite
+    KIfz
+    KSeq
+    KEq
+}
+
+/// Postorder instruction: children (kids) precede the node.
+pub struct Instr {
+    pub op: Op
+    pub slot: u64
+    pub kon: u64
+    pub kids: Vec<u64>
+}
+
+/// H2 instruction set: different op names, same postorder shape.
+pub enum Op2 {
+    LConst
+    LIn
+    LPeek
+    LPut
+    LBranch
+    LDo
+    LEq
+}
+
+pub struct Instr2 {
+    pub op: Op2
+    pub slot: u64
+    pub kon: u64
+    pub kids: Vec<u64>
+}
+
+/// Leaf permutation H1 -> H2, fixing leaf 0 (branch-test alignment).
+const PERM: [u64; 3] = [0, 2, 1]
+
+/// The value bijection f: H1 tree index -> H2 tree index.
+pub fn f_val(v: u64) -> u64 {
+    if v < 3 { PERM[v] } else {
+        let l = (v - 3) / 3
+        let r = (v - 3) % 3
+        3 + PERM[l] * 3 + PERM[r]
+    }
+}
+
+fn mk(mut prog: Vec<Instr>, move op: Op, slot: u64, kon: u64, move kids: Vec<u64>) -> u64 {
+    let id = prog.len()
+    prog.push(Instr { op, slot, kon, kids })
+    id
+}
+
+fn mk2(mut prog: Vec<Instr2>, move op: Op2, slot: u64, kon: u64, move kids: Vec<u64>) -> u64 {
+    let id = prog.len()
+    prog.push(Instr2 { op, slot, kon, kids })
+    id
+}
+
+/// H1 run: returns (value, slot1, slot2). Total — the toy has no divergence.
+pub fn run1(prog: Vec<Instr>, arg: u64, mut s1: u64, mut s2: u64) -> RunR {
+    let vals: Vec<u64> = []
+    for i in 0..prog.len() {
+        let nd = prog[i].clone()
+        let v = match nd.op {
+            .KConst => nd.kon
+            .KArg => arg
+            .KRead => if nd.slot == 0 { s1 } else { s2 }
+            .KWrite => {
+                let cv = vals[nd.kids[0]]
+                if nd.slot == 0 { s1 = cv } else { s2 = cv }
+                cv
+            }
+            .KIfz => {
+                let cv = vals[nd.kids[0]]
+                let tgt = if cv == 0 { nd.kids[1] } else { nd.kids[2] }
+                vals[tgt]
+            }
+            .KSeq => vals[nd.kids[1]]
+            .KEq => if vals[nd.kids[0]] == nd.kon { 0 } else { 1 }
+        }
+        vals.push(v)
+    }
+    RunR { val: vals[prog.len() - 1], s1, s2 }
+}
+
+/// H2 run (same contract, own ISA).
+pub fn run2(prog: Vec<Instr2>, arg: u64, mut s1: u64, mut s2: u64) -> RunR {
+    let vals: Vec<u64> = []
+    for i in 0..prog.len() {
+        let nd = prog[i].clone()
+        let v = match nd.op {
+            .LConst => nd.kon
+            .LIn => arg
+            .LPeek => if nd.slot == 0 { s1 } else { s2 }
+            .LPut => {
+                let cv = vals[nd.kids[0]]
+                if nd.slot == 0 { s1 = cv } else { s2 = cv }
+                cv
+            }
+            .LBranch => {
+                let cv = vals[nd.kids[0]]
+                let tgt = if cv == 0 { nd.kids[1] } else { nd.kids[2] }
+                vals[tgt]
+            }
+            .LDo => vals[nd.kids[1]]
+            .LEq => if vals[nd.kids[0]] == nd.kon { 0 } else { 1 }
+        }
+        vals.push(v)
+    }
+    RunR { val: vals[prog.len() - 1], s1, s2 }
+}
+
+pub struct RunR {
+    pub val: u64
+    pub s1: u64
+    pub s2: u64
+}
+
+/// Translate an H1 program to H2: ops renamed, constants through f, slots
+/// swapped (H2 snapshot layout stores the slots in reverse order).
+pub fn tr(prog: Vec<Instr>) -> Vec<Instr2> {
+    let out: Vec<Instr2> = []
+    for i in 0..prog.len() {
+        let nd = prog[i].clone()
+        let op2 = match nd.op {
+            .KConst => Op2.LConst
+            .KArg => Op2.LIn
+            .KRead => Op2.LPeek
+            .KWrite => Op2.LPut
+            .KIfz => Op2.LBranch
+            .KSeq => Op2.LDo
+            .KEq => Op2.LEq
+        }
+        let kids: Vec<u64> = []
+        for k in 0..nd.kids.len() { kids.push(nd.kids[k]) }
+        out.push(Instr2 { op: op2, slot: 1 - nd.slot, kon: f_val(nd.kon), kids })
+    }
+    out
+}
+
+/// Constructive coverage: synthesize a program realizing the exact map
+/// x -> target[x] on the whole 12-value universe (ifz cascade, built
+/// inside-out so branch targets precede the branch).
+pub fn synth(target: Vec<u64>) -> Vec<Instr> {
+    let prog: Vec<Instr> = []
+    let a = mk(mut prog, .KArg, 0, 0, [])
+    let acc = mk(mut prog, .KConst, 0, target[11], [])
+    for k in 0..11 {
+        let ki = 10 - k
+        let ek = mk(mut prog, .KEq, 0, ki, [a])
+        let cc = mk(mut prog, .KConst, 0, target[ki], [])
+        let nz = mk(mut prog, .KIfz, 0, 0, [ek, cc, acc])
+        acc = nz
+    }
+    prog
+}
